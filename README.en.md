@@ -107,6 +107,8 @@ Drag the divider between them (in the stacked layout, drag the detail pane's tit
 
 ## Features
 
+- **Files**: gitpane opens on the Files tab. Browse every file on disk in the worktree as a folder tree (`.gitignore`d ones included and shown dimmed; `.git` is hidden); a folder is read only when you expand it.
+  Select a file to see its full content on the right (plain text with line numbers). Binary files are not shown, and files over 1 MB show only the first 1 MB. It refreshes every 2 seconds and keeps your scroll position; right-click to copy the relative / absolute path.
 - **Changes**: conflicts / staged / unstaged groups shown as folder trees, each file with `+added -removed` and a status letter.
   Click a file for its diff, click `+` / `-` on the right to stage or unstage, click a folder's `+` to stage the whole folder, and use the buttons on group headers for bulk actions.
   After staging, the cursor moves on to the next file.
@@ -126,8 +128,8 @@ Drag the divider between them (in the stacked layout, drag the detail pane's tit
 - **Languages**: the UI is available in 简体中文, 繁體中文, English, 日本語 and 한국어.
 - **Subrepos**: start Gitpane in a folder that isn't a repository (a workspace full of projects, say) and it finds the repositories a few levels down.
   One repo opens straight away; several bring up a picker showing each repo's branch and change count (`/` to filter). Press `o` or click the repo name at the top right to switch at any time.
-- **Worktrees**: when you work on several branches in parallel with `git worktree`, a “Worktree: folder ▾” button appears at the top right of the Changes tab (or press `t`).
-  It lists every worktree with its change count; switch to one to view, stage and commit its uncommitted changes. The graph is shared, so its position and filter stay put.
+- **Worktrees**: when you work on several branches in parallel with `git worktree`, a “Worktree: folder ▾” button appears at the top right of the Files and Changes tabs (or press `t`).
+  It lists every worktree with its change count; switch to one to view, stage and commit its uncommitted changes. The graph is shared, so its position and filter stay put. Switching from the Files tab keeps you there and opens the same file if the new worktree has it.
 - **Select and copy**: drag in any pane to select text; it's copied when you let go. The selection stays within the pane you started in, and code copied from a diff drops the line numbers and `+` / `-`, with wrapped lines joined back together.
 - Refreshes every 2 seconds, so changes made by other tools (an AI assistant writing code, say) show up right away.
 
@@ -135,14 +137,14 @@ Drag the divider between them (in the stacked layout, drag the detail pane's tit
 
 | Key | Action |
 |---|---|
-| `Tab` `1` `2` | Switch between Changes / Graph |
+| `Tab` `1` `2` `3` | Switch between Files / Changes / Graph |
 | `j` `k` `↑` `↓` / `g` `G` | Move / jump to top or bottom |
 | `Space` | Stage / unstage the current row |
 | `Enter` `←` `→` | Collapse / expand folders (`←` on a file jumps to its folder) |
 | `z` | Changes: collapse / expand all folders; Graph: expand / collapse all files in commit details |
 | `b` | Switch branch with `git switch` (Graph tab; click or Enter to switch, `/` to filter) |
 | `o` | Switch between repos found in subfolders (when started outside a repo; `/` to filter, Enter to open) |
-| `t` | Switch worktree (git worktree) to see its uncommitted changes |
+| `t` | Switch worktree (git worktree) to see its files and uncommitted changes |
 | `c` | Commit (input at the bottom, Enter to confirm, Esc to cancel) |
 | `a` / `u` | Stage all / unstage all |
 | `x` | Discard changes to the current file (press twice) |
@@ -207,6 +209,7 @@ internal/gitx/           git plumbing (status, numstat, diff, commit, remotes, b
   graph.go               lane layout for the commit graph (unit tested)
   discover.go            subrepo discovery (unit tested)
   worktree.go            worktree listing (unit tested)
+  files.go               directory listing (marks ignored entries) and file reading (unit tested)
 internal/ui/
   model.go / update.go   state, async loading, keyboard and mouse handling
   view.go                layout (stacked / side by side) and rendering; the same layout drives hit-testing
@@ -218,6 +221,7 @@ internal/ui/
   worktree.go            worktree picker and switching
   split.go               dragging and saving the list / detail divider
   tree.go                changed files → folder tree with guide lines
+  files.go               Files tab: folder tree and file content
   theme.go               One Monokai / One Light palettes, icons
 ```
 
