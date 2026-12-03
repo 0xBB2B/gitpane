@@ -229,7 +229,8 @@ func (m Model) handleWorktreeKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "pgup":
 		m.wtCursor -= m.wtListH()
 	case "enter", " ", "l", "right":
-		return m, m.switchWorktree(m.wtCursor)
+		cmd := m.switchWorktree(m.wtCursor)
+		return m, cmd
 	}
 	m.wtClamp()
 	return m, nil
@@ -251,7 +252,8 @@ func (m Model) handleWorktreeMouse(ev tea.MouseMsg) (tea.Model, tea.Cmd) {
 		for _, b := range m.worktreeButtons() {
 			if b.hit(ev.X) {
 				if b.id == "wtOpen" {
-					return m, m.switchWorktree(m.wtCursor)
+					cmd := m.switchWorktree(m.wtCursor)
+					return m, cmd
 				}
 				m.wtPicking = false
 			}
@@ -263,7 +265,8 @@ func (m Model) handleWorktreeMouse(ev tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.wtCursor = i // 单击直接切换（像菜单一样）
-	return m, m.switchWorktree(i)
+	cmd := m.switchWorktree(i)
+	return m, cmd
 }
 
 // ---------------------------------------------------------------- 渲染

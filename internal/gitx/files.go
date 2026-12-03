@@ -135,7 +135,11 @@ func (r *Repo) ReadFile(rel string) (FileContent, error) {
 	if err != nil {
 		return FileContent{}, err
 	}
-	fc := FileContent{Size: max(st.Size(), int64(len(data)))}
+	size := st.Size()
+	if st2, err := f.Stat(); err == nil {
+		size = st2.Size()
+	}
+	fc := FileContent{Size: max(size, int64(len(data)))}
 	truncated := len(data) > maxFileBytes
 	data = data[:min(len(data), maxFileBytes)]
 	if bytes.IndexByte(data[:min(len(data), binarySniffLen)], 0) >= 0 {

@@ -319,7 +319,8 @@ func (m Model) handleMenuKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.menuMove(1)
 		m.menu.armed = -1
 	case "enter", " ":
-		return m, m.runMenu(m.menu.cursor)
+		cmd := m.runMenu(m.menu.cursor)
+		return m, cmd
 	case "ctrl+c":
 		m.closeMenu()
 		return m.handleKey(k)
@@ -334,7 +335,8 @@ func (m Model) handleMenuMouse(ev tea.MouseMsg) (tea.Model, tea.Cmd) {
 	switch ev.Button {
 	case tea.MouseButtonLeft:
 		if i := m.menu.itemAt(ev.X, ev.Y); i >= 0 {
-			return m, m.runMenu(i)
+			cmd := m.runMenu(i)
+			return m, cmd
 		}
 		if !m.menu.inside(ev.X, ev.Y) {
 			m.closeMenu() // 点菜单外面只关菜单，不触发底下的东西
