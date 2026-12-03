@@ -1983,3 +1983,121 @@ func TestBrowseSwitchRepoWhileFirstReadPending(t *testing.T) {
 		})
 	}
 }
+
+func TestFilesLayoutWideVsStack(t *testing.T) {
+	// 屏幕行里同时有树行和内容行 = 左右并排
+	sideBySide := func(m Model) (both bool, sepOK bool) {
+		for _, l := range strings.Split(ansi.Strip(m.View()), "\n") {
+			if strings.Contains(l, "▾ order/") && strings.Contains(l, "package order") {
+				return true, strings.Contains(l, "│")
+			}
+		}
+		return false, false
+	}
+	// 同一屏里，树行和内容行各自所在的行号
+	rowOf := func(m Model, sub string) int {
+		for i, l := range strings.Split(ansi.Strip(m.View()), "\n") {
+			if strings.Contains(l, sub) {
+				return i
+			}
+		}
+		return -1
+	}
+
+	t.Run("120 列左右并排", func(t *testing.T) {
+		m := openOrderGo(t)
+		m.w, m.h = 120, 30
+		if !m.isWide() {
+			t.Fatal("120 列应是左右布局")
+		}
+		both, sepOK := sideBySide(m)
+		if !both {
+			t.Fatalf("同一屏幕行里应同时有树和内容：\n%s", ansi.Strip(m.View()))
+		}
+		if !sepOK {
+			t.Fatal("树和内容之间应有竖分隔线")
+		}
+		g := m.geom()
+		if g.detailX <= g.listX || g.detailW <= 0 {
+			t.Fatalf("内容区应在树的右边：%+v", g)
+		}
+	})
+
+	t.Run("80 列上下排列", func(t *testing.T) {
+		m := openOrderGo(t)
+		m.w, m.h = 80, 30
+		if m.isWide() {
+			t.Fatal("80 列应是上下布局")
+		}
+		if both, _ := sideBySide(m); both {
+			t.Fatalf("上下布局下同一屏幕行不应同时有树和内容：\n%s", ansi.Strip(m.View()))
+		}
+		tree, content := rowOf(m, "internal/"), rowOf(m, "package order")
+		if tree < 0 || content < 0 || tree >= content {
+			t.Fatalf("树应在上、内容在下：树行 %d，内容行 %d\n%s", tree, content, ansi.Strip(m.View()))
+		}
+		g := m.geom()
+		if g.detailHdrY <= g.listY || content <= g.detailHdrY {
+			t.Fatalf("详情标题栏应在树之下、内容之上：%+v hdr %d content %d", g, g.detailHdrY, content)
+		}
+	})
+}
+
+func TestFilesWrapSettingSharedWithChangesTab(t *testing.T) {
+	longOf := func(m Model) (string, bool) {
+		for _, l := range strings.Split(ansi.Strip(m.View()), "\n") {
+			if strings.Contains(l, "xxxxxxxx") {
+				return strings.TrimRight(l, " "), true
+			}
+		}
+		return "", false
+	}
+	xRows := func(m Model) int {
+		n := 0
+		for _, l := range strings.Split(ansi.Strip(m.View()), "\n") {
+			if strings.Contains(l, "xxxxxxxx") {
+				n++
+			}
+		}
+		return n
+	}
+
+	m := openOrderGo(t)
+	if !m.wrap || xRows(m) < 3 {
+		t.Fatalf("文件页默认应折行，300 字符的长行占至少 3 个屏幕行，实际 %d", xRows(m))
+	}
+
+	m = key(m, runes("w"))
+	if m.wrap || xRows(m) != 1 {
+		t.Fatalf("按 w 后应截断为 1 行，实际 wrap=%v 行数=%d", m.wrap, xRows(m))
+	}
+	if l, _ := longOf(m); !strings.HasSuffix(l, "…") {
+		t.Fatalf("截断的长行末尾应是 …：%q", l)
+	}
+
+	m = key(m, runes("w"))
+	if !m.wrap || xRows(m) < 3 {
+		t.Fatalf("再按 w 应恢复折行，实际 wrap=%v 行数=%d", m.wrap, xRows(m))
+	}
+
+	m = key(m, runes("w"))
+	cm := key(m, runes("2"))
+	cm = drain(cm, nil)
+	if cm.tab != tabChanges {
+		t.Fatal("按 2 应切到变更页")
+	}
+	if cm.wrap {
+		t.Fatal("变更页应沿用文件页的截断设置")
+	}
+	if n := xRows(cm); n != 1 {
+		t.Fatalf("变更页 diff 的长行应截断为 1 行显示，实际占 %d 行\n%s", n, ansi.Strip(cm.View()))
+	}
+
+	back := key(cm, runes("1"))
+	if back.tab != tabFiles || back.wrap {
+		t.Fatalf("切回文件页仍应是截断：tab=%v wrap=%v", back.tab, back.wrap)
+	}
+	if n := xRows(back); n != 1 {
+		t.Fatalf("切回文件页长行仍应截断为 1 行，实际 %d", n)
+	}
+}
