@@ -190,6 +190,8 @@ func (m Model) bottomButtons() []button {
 	}
 	var bs []button
 	switch m.tab {
+	case tabFiles:
+		bs = []button{{id: "menu", label: "⋯ " + i18n.T("更多")}, {id: "refresh", label: "↻"}}
 	case tabChanges:
 		bs = []button{{id: "commit", label: icons.check + " " + capFirst(i18n.T("提交")), kind: btnPrimary}, {id: "pull", label: pull}, {id: "push", label: push}, {id: "stageAll", label: i18n.T("+ 全部暂存")}, {id: "menu", label: "⋯ " + i18n.T("更多")}}
 		if r, ok := m.currentRow(); ok && r.kind == rowFile && r.sec == secChanges {
@@ -536,6 +538,8 @@ func (m Model) viewList(g geom) []string {
 		for i := off; i < off+g.listH && i < m.itemCount(); i++ {
 			sel := i == m.cursor[m.tab]
 			switch m.tab {
+			case tabFiles:
+				out = append(out, renderFileRow(m.files.rows[i], sel, w))
 			case tabChanges:
 				out = append(out, m.renderRow(m.rows[i], sel, w))
 			case tabGraph:
@@ -775,6 +779,9 @@ func (m Model) viewStatus() string {
 	}
 	// 只留最基本的几个，其余在 ? 帮助里
 	keys := [][2]string{{i18n.T("空格"), i18n.T("暂存")}, {"c", i18n.T("提交")}, {i18n.T("右键"), i18n.T("更多操作")}}
+	if m.tab == tabFiles {
+		keys = [][2]string{{i18n.T("回车"), i18n.T("展开目录")}, {"w", i18n.T("自动换行")}, {i18n.T("右键"), i18n.T("更多操作")}}
+	}
 	if m.tab == tabGraph {
 		keys = [][2]string{{"b", i18n.T("切换分支")}, {i18n.T("右键"), i18n.T("更多操作")}}
 	}
@@ -891,4 +898,36 @@ func (m Model) viewHelp() string {
 	}
 	lines = append(lines, paint(m.w, nil, sg(i18n.T("  按任意键或点击返回"), fg(cFaint))))
 	return strings.Join(lines, "\n")
+}
+
+func renderFileRow(r fileRow, sel bool, w int) string {
+	var bg lipgloss.TerminalColor
+	if sel {
+		bg = cSel
+	}
+	guide := sg(" "+r.guide, fg(cGuide))
+	switch r.kind {
+	case fileEmpty:
+		return paint(w, bg, guide, sg(i18n.T("（空）"), fg(cFaint)))
+	case fileErr:
+		return paint(w, bg, guide, sg(icons.cross+" "+r.name, fg(cRed)))
+	}
+	nameSt := fg(cText)
+	if r.kind == fileDir {
+		nameSt = fg(cAccent)
+	}
+	if r.ignored {
+		nameSt = fg(cFaint)
+	}
+	if sel {
+		nameSt = nameSt.Bold(true)
+	}
+	if r.kind == fileDir {
+		arrow := icons.dirClosed
+		if r.open {
+			arrow = icons.dirOpen
+		}
+		return paint(w, bg, guide, sg(arrow+" ", fg(cMuted)), sg(r.name+"/", nameSt))
+	}
+	return paint(w, bg, guide, sg(fileIcon(r.name), fg(cMuted)), sg(r.name, nameSt))
 }

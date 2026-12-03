@@ -25,7 +25,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.msg != "" && m.msgLevel != lvErr && time.Since(m.msgAt) > 6*time.Second {
 			m.msg = ""
 		}
-		return m, tea.Batch(m.refreshCmd(), tick())
+		cmd := tea.Batch(m.refreshCmd(), tick())
+		m.files.inflight = m.repo != nil && m.tab == tabFiles
+		return m, cmd
 
 	case scanMsg:
 		return m, m.applyScan(msg)
@@ -38,6 +40,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.repo = msg.repo
 			return m, m.refreshCmd()
 		}
+		return m, nil
+
+	case dirListMsg:
+		m.applyDirList(msg)
 		return m, nil
 
 	case statusMsg:
@@ -387,24 +393,36 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.toggleStage(cur)
 		}
 	case "h", "left":
-		if m.tab == tabChanges {
+		switch m.tab {
+		case tabChanges:
 			return m, m.collapseOrParent()
+		case tabFiles:
+			return m, m.fileLeft()
 		}
 	case "l", "right":
-		if m.tab == tabChanges {
+		switch m.tab {
+		case tabChanges:
 			return m, m.expandOrChild()
+		case tabFiles:
+			return m, m.toggleFileDir(true)
 		}
 	case "z":
-		if m.tab == tabChanges {
+		switch m.tab {
+		case tabChanges:
 			m.toggleAllFolders()
-		} else {
+		case tabGraph:
 			m.toggleAllFiles()
 		}
 		return m, nil
 	case "enter":
-		if m.tab == tabChanges {
+		switch m.tab {
+		case tabChanges:
 			if r, ok := m.currentRow(); ok && r.kind != rowFile {
 				m.toggleCollapse(r)
+			}
+		case tabFiles:
+			if r, ok := m.currentFileRow(); ok {
+				return m, m.toggleFileDir(!r.open)
 			}
 		}
 	}
@@ -556,6 +574,12 @@ func (m *Model) clickRow(idx, x int) tea.Cmd {
 			m.cursor[tabChanges] = idx
 			m.toggleCollapse(r)
 			return nil
+		}
+		return m.moveCursor(idx)
+	case tabFiles:
+		m.cursor[tabFiles] = idx
+		if m.files.rows[idx].kind == fileDir {
+			return m.toggleFileDir(!m.files.rows[idx].open)
 		}
 		return m.moveCursor(idx)
 	default:

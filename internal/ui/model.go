@@ -75,6 +75,8 @@ type Model struct {
 	repoFilter    string
 	repoFiltering bool
 
+	files fileTree
+
 	status    *gitx.Status
 	statusErr string
 	stats     [3]map[string]gitx.Stat // 按分组的每文件增删行数
@@ -254,6 +256,9 @@ func (m Model) refreshCmd() tea.Cmd {
 		}
 		return statusMsg{wts: wts, st: st, stats: stats}
 	}}
+	if m.tab == tabFiles && !m.files.inflight {
+		cmds = append(cmds, dirRefreshCmd(repo, m.fileReqs()))
+	}
 	if m.tab == tabGraph {
 		limit, refs := m.graphLimit, append([]string(nil), m.graphRefs...)
 		cmds = append(cmds, func() tea.Msg {
@@ -360,6 +365,8 @@ func (m Model) itemCount() int {
 		return len(m.graph)
 	case tabChanges:
 		return len(m.rows)
+	case tabFiles:
+		return len(m.files.rows)
 	}
 	return 0
 }

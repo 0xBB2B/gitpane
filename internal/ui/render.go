@@ -20,6 +20,7 @@ type sgrKey struct {
 	fg, bg                      lipgloss.TerminalColor
 	bold, italic, faint, strike bool
 	dark                        bool
+	profile                     termenv.Profile // 终端颜色能力变了，缓存的序列就不能再用
 }
 
 var (
@@ -32,7 +33,7 @@ func styleOpen(st lipgloss.Style) string {
 	k := sgrKey{
 		fg: st.GetForeground(), bg: st.GetBackground(),
 		bold: st.GetBold(), italic: st.GetItalic(), faint: st.GetFaint(), strike: st.GetStrikethrough(),
-		dark: lipgloss.HasDarkBackground(),
+		dark: lipgloss.HasDarkBackground(), profile: lipgloss.ColorProfile(),
 	}
 	sgrMu.Lock()
 	defer sgrMu.Unlock()
@@ -45,7 +46,7 @@ func styleOpen(st lipgloss.Style) string {
 }
 
 func buildSGR(k sgrKey) string {
-	p := lipgloss.ColorProfile()
+	p := k.profile
 	if p == termenv.Ascii {
 		return "" // 和 lipgloss 一致：不支持颜色的终端连粗体、斜体也不输出
 	}
