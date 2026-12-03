@@ -33,6 +33,7 @@ func TestSwitchWorktree(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	m := New(main, Options{})
 	m.w, m.h = 120, 30
+	m.tab = tabChanges
 	repo := m.repo
 	m.worktrees, _ = repo.Worktrees()
 

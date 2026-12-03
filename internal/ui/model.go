@@ -22,7 +22,8 @@ const refreshEvery = 2 * time.Second
 type tab int
 
 const (
-	tabChanges tab = iota
+	tabFiles tab = iota
+	tabChanges
 	tabGraph
 	numTabs
 )
@@ -107,8 +108,8 @@ type Model struct {
 	fileFold map[string]bool
 
 	// 每个标签页各自的光标与滚动位置
-	cursor [3]int
-	offset [3]int
+	cursor [numTabs]int
+	offset [numTabs]int
 
 	detail    detailView
 	detailKey string
@@ -354,10 +355,13 @@ func (m Model) detailCmd() tea.Cmd {
 // ---------------------------------------------------------------- 工具
 
 func (m Model) itemCount() int {
-	if m.tab == tabGraph {
+	switch m.tab {
+	case tabGraph:
 		return len(m.graph)
+	case tabChanges:
+		return len(m.rows)
 	}
-	return len(m.rows)
+	return 0
 }
 
 func (m Model) currentRow() (row, bool) {

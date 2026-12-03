@@ -125,7 +125,7 @@ func (m *Model) switchRepo(i int) tea.Cmd {
 	m.status, m.statusErr, m.rows = nil, "", nil
 	m.stats = [3]map[string]gitx.Stat{}
 	m.graph, m.graphLimit, m.graphRefs, m.branches = nil, graphPage, nil, nil
-	m.cursor, m.offset = [3]int{}, [3]int{}
+	m.cursor, m.offset = [numTabs]int{}, [numTabs]int{}
 	m.detail, m.detailKey, m.detailOff = detailView{}, "", 0
 	m.collapsed, m.fileFold = map[string]bool{}, map[string]bool{}
 	m.committing, m.picking, m.confirmKey = false, false, ""

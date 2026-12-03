@@ -72,7 +72,7 @@ func (m Model) geom() geom {
 	body := max(2, m.h-4) // 去掉头部、标签、按钮、状态四行
 	if m.isWide() {
 		g.wide = true
-		g.listW = max(30, min(m.w*2/5, 64)) // 变更和图谱默认用同一个比例
+		g.listW = max(30, min(m.w*2/5, 64)) // 三个标签页默认用同一个比例
 		if r := m.split[m.tab].Wide; r > 0 {
 			g.listW = int(math.Round(float64(m.w) * r)) // 用户拖动 / 调整过的比例
 		}
@@ -160,7 +160,7 @@ func (m Model) tabButtons() []button {
 	if n := m.changeCount(); n > 0 {
 		changes = fmt.Sprintf(i18n.T("变更 %d"), n)
 	}
-	return place(1, m.w, []button{{id: "0", label: changes}, {id: "1", label: i18n.T("图谱")}})
+	return place(1, m.w, []button{{id: "0", label: i18n.T("文件")}, {id: "1", label: changes}, {id: "2", label: i18n.T("图谱")}})
 }
 
 func (m Model) bottomButtons() []button {
@@ -814,7 +814,8 @@ func (m Model) viewHelp() string {
 		items []item
 	}{
 		{i18n.T("通用"), []item{
-			{"Tab / 1 2", i18n.T("切换 变更 / 图谱")},
+			{"Tab / 1 2 3", i18n.T("切换 文件 / 变更 / 图谱")},
+			{"t", i18n.T("切换工作区（git worktree），不会执行 git switch")},
 			{"j k ↑ ↓", i18n.T("上下移动")},
 			{"g G", i18n.T("到顶 / 到底")},
 			{"J K", i18n.T("详情区翻页（也可以滚轮）")},
@@ -824,14 +825,16 @@ func (m Model) viewHelp() string {
 			{"=", i18n.T("恢复默认比例")},
 			{"?", i18n.T("打开 / 关闭帮助")},
 		}},
+		{i18n.T("文件"), []item{
+			{i18n.T("回车 / ← →"), i18n.T("折叠 / 展开目录；在文件上按 ← 回到所在目录")},
+			{"m", i18n.T("打开当前行的操作菜单（和右键一样）")},
+		}},
 		{i18n.T("变更"), []item{
 			{i18n.T("空格"), i18n.T("暂存 / 取消暂存当前文件、目录或分组")},
-			{i18n.T("回车 / ← →"), i18n.T("折叠 / 展开目录；在文件上按 ← 回到所在目录")},
 			{"z", i18n.T("全部折叠 / 全部展开")},
 			{"a  u", i18n.T("全部暂存 / 全部取消暂存")},
 			{"c", i18n.T("提交（回车确认，Esc 取消）")},
 			{"x", i18n.T("放弃当前文件的改动（按两次确认）")},
-			{"t", i18n.T("切换工作区（git worktree），查看各自未提交的改动")},
 		}},
 		{i18n.T("图谱与分支"), []item{
 			{"b", i18n.T("切换分支，会执行 git switch（只在图谱页；已在其他工作区检出的分支会直接切到那个工作区）")},
@@ -842,8 +845,8 @@ func (m Model) viewHelp() string {
 			{"m", i18n.T("打开当前行的操作菜单（和右键一样）")},
 		}},
 		{i18n.T("鼠标"), []item{
-			{i18n.T("点文件"), i18n.T("查看 diff；点右侧 + / - 暂存或取消")},
-			{i18n.T("右键文件"), i18n.T("暂存 / 取消暂存、放弃改动、复制路径")},
+			{i18n.T("点文件"), i18n.T("文件页查看内容；变更页查看 diff，点右侧 + / - 暂存或取消")},
+			{i18n.T("右键文件"), i18n.T("文件页：复制路径；变更页：暂存 / 取消暂存、放弃改动、复制路径")},
 			{i18n.T("右键提交"), i18n.T("切换到分支或这个提交、打标签、复制哈希 / 提交信息")},
 			{i18n.T("点「更多」"), i18n.T("和右键一样，打开选中那一行的操作菜单（终端不传右键时用）")},
 			{i18n.T("点目录 / 分组"), i18n.T("折叠；分组右侧按钮批量操作")},
@@ -856,7 +859,7 @@ func (m Model) viewHelp() string {
 			{i18n.T("拖动选中文字"), i18n.T("松开即复制；只选起点所在的那一栏，复制代码时自动去掉行号")},
 			{i18n.T("Shift + 拖动"), i18n.T("用终端自带的选择（iTerm2 按住 Option，macOS 终端按住 Fn）")},
 			{i18n.T("点右上角仓库名"), i18n.T("切换仓库（子仓库模式，也可以按 o）")},
-			{i18n.T("点右上角「工作区 ▾」"), i18n.T("变更页，有多个工作区（git worktree）时切换，不会执行 git switch")},
+			{i18n.T("点右上角「工作区 ▾」"), i18n.T("文件页和变更页，有多个工作区（git worktree）时切换，不会执行 git switch")},
 		}},
 	}
 	quit := i18n.T("Ctrl+C 两次")
