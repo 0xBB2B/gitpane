@@ -168,10 +168,12 @@ func New(dir string, opts Options) Model {
 	if m.repo == nil && opts.Depth > 0 {
 		m.workspace, m.scanning = dir, true
 	}
+	m.files.inflight = m.repo != nil // 默认在文件页，Init 会发出首轮目录读取
 	return m
 }
 
 func (m Model) Init() tea.Cmd {
+	m.files.inflight = false // New 已预先标记首轮读取在途，这里要真正发出它
 	cmds := []tea.Cmd{m.refreshCmd(), tick()}
 	if m.scanning {
 		cmds = append(cmds, scanCmd(m.workspace, m.opts.Depth))
@@ -225,7 +227,7 @@ func tick() tea.Cmd {
 }
 
 // refreshCmd 刷新当前标签页需要的数据。
-func (m Model) refreshCmd() tea.Cmd {
+func (m *Model) refreshCmd() tea.Cmd {
 	if m.repo == nil {
 		dir := m.dir
 		return func() tea.Msg {
@@ -255,6 +257,7 @@ func (m Model) refreshCmd() tea.Cmd {
 		return statusMsg{wts: wts, st: st, stats: stats}
 	}}
 	if m.tab == tabFiles && !m.files.inflight {
+		m.files.inflight = true
 		cmds = append(cmds, dirRefreshCmd(repo, m.fileReqs()))
 	}
 	if m.tab == tabGraph {
@@ -358,8 +361,24 @@ func (m Model) detailTarget() (string, func() detailView) {
 	return "", nil
 }
 
+// pinnedFileTarget 在光标被动移开后，仍按右侧固定显示的文件路径重读，让它被删或改动时能刷新。
+func (m Model) pinnedFileTarget() (string, func() detailView) {
+	root, rel, ok := strings.Cut(strings.TrimPrefix(m.detailKey, "p\x00"), "\x00")
+	if m.repo == nil || !strings.HasPrefix(m.detailKey, "p\x00") || !ok || root != m.repo.Root {
+		return "", nil
+	}
+	repo, key, prev := m.repo, m.detailKey, m.detail
+	return key, func() detailView {
+		fc, err := repo.ReadFile(rel)
+		return fileDetail(key, rel, fc, err, prev)
+	}
+}
+
 func (m Model) detailCmd() tea.Cmd {
 	key, load := m.detailTarget()
+	if m.tab == tabFiles && (load == nil || key != m.detailKey) {
+		key, load = m.pinnedFileTarget()
+	}
 	if load == nil || key != m.detailKey {
 		return nil
 	}

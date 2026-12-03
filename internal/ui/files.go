@@ -53,10 +53,11 @@ type dirReq struct {
 }
 
 type dirListMsg struct {
-	gen   uint64 // 0 是用户展开目录的读取，不参与过期判断
-	root  string
-	lists map[string][]gitx.Entry
-	errs  map[string]string
+	gen    uint64 // 读取发出时的编号，用来判断结果是否过期
+	expand bool   // 用户展开目录的读取：不清 inflight，也不推进已应用编号
+	root   string
+	lists  map[string][]gitx.Entry
+	errs   map[string]string
 }
 
 func buildFileRows(t fileTree) []fileRow {
@@ -110,16 +111,16 @@ func (t fileTree) entry(p string) (gitx.Entry, bool) {
 var dirGen atomic.Uint64
 
 func dirListCmd(repo *gitx.Repo, reqs []dirReq) tea.Cmd {
-	return dirListGenCmd(repo, reqs, 0)
+	return dirListGenCmd(repo, reqs, dirGen.Add(1), true)
 }
 
 func dirRefreshCmd(repo *gitx.Repo, reqs []dirReq) tea.Cmd {
-	return dirListGenCmd(repo, reqs, dirGen.Add(1))
+	return dirListGenCmd(repo, reqs, dirGen.Add(1), false)
 }
 
-func dirListGenCmd(repo *gitx.Repo, reqs []dirReq, gen uint64) tea.Cmd {
+func dirListGenCmd(repo *gitx.Repo, reqs []dirReq, gen uint64, expand bool) tea.Cmd {
 	return func() tea.Msg {
-		msg := dirListMsg{gen: gen, root: repo.Root, lists: map[string][]gitx.Entry{}, errs: map[string]string{}}
+		msg := dirListMsg{gen: gen, expand: expand, root: repo.Root, lists: map[string][]gitx.Entry{}, errs: map[string]string{}}
 		for _, r := range reqs {
 			es, err := repo.ListDir(r.rel, r.ignored)
 			if err != nil {
@@ -150,7 +151,11 @@ func (m *Model) applyDirList(msg dirListMsg) {
 		return
 	}
 	t := &m.files
-	if msg.gen != 0 {
+	if msg.expand {
+		if msg.gen < t.gen {
+			return
+		}
+	} else {
 		t.inflight = false
 		if msg.gen < t.gen {
 			return
@@ -187,7 +192,9 @@ func (m *Model) applyDirList(msg dirListMsg) {
 		for i, r := range t.rows {
 			if r.kind == fileFile && r.path == t.reveal {
 				m.cursor[tabFiles] = i
-				m.ensureVisible()
+				if m.tab == tabFiles {
+					m.ensureVisible()
+				}
 				break
 			}
 		}
@@ -241,6 +248,11 @@ func (m Model) findFileRow(kind fileKind, p string) int {
 		}
 	}
 	return 0
+}
+
+func (m Model) filesDetailEmpty() bool {
+	r, ok := m.currentFileRow()
+	return ok && r.kind == fileFile && !strings.HasPrefix(m.detailKey, "p\x00")
 }
 
 func (m Model) currentFileRow() (fileRow, bool) {

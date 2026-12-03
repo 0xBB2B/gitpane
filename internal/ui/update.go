@@ -26,7 +26,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.msg = ""
 		}
 		cmd := tea.Batch(m.refreshCmd(), tick())
-		m.files.inflight = m.repo != nil && m.tab == tabFiles
 		return m, cmd
 
 	case scanMsg:
@@ -38,7 +37,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case repoMsg:
 		if msg.repo != nil {
 			m.repo = msg.repo
-			return m, m.refreshCmd()
+			cmd := m.refreshCmd()
+			return m, cmd
 		}
 		return m, nil
 
@@ -50,7 +50,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		locating := m.files.reveal != ""
 		m.applyDirList(msg)
-		if locating {
+		if locating || m.filesDetailEmpty() {
 			return m, m.syncDetail()
 		}
 		return m, nil
@@ -171,7 +171,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if msg.ok != "" {
 			m.setMsg(lvOK, msg.ok)
 		}
-		return m, m.refreshCmd()
+		cmd := m.refreshCmd()
+		return m, cmd
 
 	case tea.MouseMsg:
 		if m.showHelp {
@@ -385,7 +386,8 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "r":
 		m.setMsg(lvInfo, i18n.T("已刷新"))
-		return m, m.refreshCmd()
+		cmd := m.refreshCmd()
+		return m, cmd
 	case "c":
 		return m, m.beginCommit()
 	case "p":

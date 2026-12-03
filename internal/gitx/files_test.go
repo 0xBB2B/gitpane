@@ -524,3 +524,34 @@ func TestListDirParentIgnoredSkipsGit(t *testing.T) {
 		}
 	})
 }
+
+func TestReadFileTruncatedByActualContent(t *testing.T) {
+	const limit = 1 << 20
+	tests := []struct {
+		name      string
+		size      int
+		truncated bool
+		textLen   int
+	}{
+		{"1 MB + 1 字节", limit + 1, true, limit},
+		{"恰好 1 MB", limit, false, limit},
+		{"1 MB - 1 字节", limit - 1, false, limit - 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir, _ := initFilesRepo(t)
+			writeFile(t, filepath.Join(dir, "f.txt"), []byte(strings.Repeat("a", tt.size)))
+			r, err := Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fc, err := r.ReadFile("f.txt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fc.Truncated != tt.truncated || len(fc.Text) != tt.textLen {
+				t.Fatalf("Truncated=%v Text=%d，期望 %v / %d", fc.Truncated, len(fc.Text), tt.truncated, tt.textLen)
+			}
+		})
+	}
+}

@@ -119,7 +119,7 @@ func (r *Repo) ReadFile(rel string) (FileContent, error) {
 	if !fi.Mode().IsRegular() {
 		return FileContent{}, errors.New("not a regular file")
 	}
-	f, err := os.Open(full)
+	f, err := openNoBlock(full)
 	if err != nil {
 		return FileContent{}, err
 	}
@@ -128,16 +128,21 @@ func (r *Repo) ReadFile(rel string) (FileContent, error) {
 	if err != nil {
 		return FileContent{}, err
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxFileBytes))
+	if !st.Mode().IsRegular() {
+		return FileContent{}, errors.New("not a regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxFileBytes+1))
 	if err != nil {
 		return FileContent{}, err
 	}
-	fc := FileContent{Size: st.Size()}
+	fc := FileContent{Size: max(st.Size(), int64(len(data)))}
+	truncated := len(data) > maxFileBytes
+	data = data[:min(len(data), maxFileBytes)]
 	if bytes.IndexByte(data[:min(len(data), binarySniffLen)], 0) >= 0 {
 		fc.Binary = true
 		return fc, nil
 	}
 	fc.Text = string(data)
-	fc.Truncated = st.Size() > maxFileBytes
+	fc.Truncated = truncated
 	return fc, nil
 }

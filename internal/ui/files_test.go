@@ -1780,3 +1780,206 @@ func TestFileContentMemoryPerLine(t *testing.T) {
 		t.Errorf("进模型并渲染后每行总占内存 %.1f 字节，应不超过 %d", per, maxTotalBytesPerLine)
 	}
 }
+
+func newFlatModel(t *testing.T, files map[string]string) filesFixture {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("没有 git")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("SSH_TTY", "test")
+	dir := t.TempDir()
+	if out, err := exec.Command("git", "-C", dir, "init", "-q", "-b", "main").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	for rel, s := range files {
+		putFile(t, dir, rel, []byte(s))
+	}
+	m := New(dir, Options{})
+	m.w, m.h = 120, 30
+	m = drain(m, m.Init())
+	return filesFixture{m: m, root: dir}
+}
+
+func TestBrowseStartupSelection(t *testing.T) {
+	t.Run("根目录只有文件时光标在第一行并显示内容", func(t *testing.T) {
+		m := newFlatModel(t, map[string]string{"README.md": "# title\nsecond\n", "main.go": "package main\n"}).m
+		if m.cursor[tabFiles] != 0 {
+			t.Fatalf("光标应在第一行：%d", m.cursor[tabFiles])
+		}
+		if got := cursorRow(m); !strings.HasSuffix(got, "README.md") {
+			t.Fatalf("光标应在第一个文件 README.md 上：%q", got)
+		}
+		hdr, rows := detailPlain(m)
+		if !strings.Contains(hdr, "README.md") || strings.Contains(hdr, "选中文件查看内容") {
+			t.Fatalf("标题栏应是文件名：%q", hdr)
+		}
+		if !strings.HasPrefix(strings.TrimSpace(rows[0]), "1") || !strings.Contains(rows[0], "# title") ||
+			!strings.HasPrefix(strings.TrimSpace(rows[1]), "2") || !strings.Contains(rows[1], "second") {
+			t.Fatalf("内容区应有带行号的文件内容：\n%s", strings.Join(rows, "\n"))
+		}
+	})
+	t.Run("根目录有子目录时光标在目录上，右侧提示选中文件", func(t *testing.T) {
+		m := newFlatModel(t, map[string]string{"pkg/a.go": "package pkg\n", "README.md": "x\n"}).m
+		if got := cursorRow(m); !strings.HasSuffix(got, "pkg/") {
+			t.Fatalf("光标应在 pkg/ 上：%q", got)
+		}
+		hdr, rows := detailPlain(m)
+		if !strings.Contains(hdr, "选中文件查看内容") || !allBlank(rows) {
+			t.Fatalf("光标在目录上时右侧应提示选中文件查看内容：%q\n%s", hdr, strings.Join(rows, "\n"))
+		}
+	})
+}
+
+func TestBrowseStaleExpandResultDropped(t *testing.T) {
+	f := newFilesModel(t, false)
+	m := moveTo(t, f.m, "internal/")
+	nm, c := m.Update(enter())
+	m = nm.(Model)
+	staleExpand := collect(c)
+	if countDirLists(staleExpand) == 0 {
+		t.Fatal("测试前提：展开目录应发出目录读取")
+	}
+
+	putFile(t, f.root, "internal/fresh.go", []byte("package internal\n"))
+	nm, c = m.Update(tickMsg{})
+	m = feed(nm.(Model), collect(c))
+	if rowIdx(m, "fresh.go") < 0 {
+		t.Fatalf("测试前提：刷新结果应显示新增文件：\n%s", plainJoined(m))
+	}
+
+	m = feed(m, staleExpand)
+	if rowIdx(m, "fresh.go") < 0 {
+		t.Fatalf("旧的展开结果不应覆盖刷新结果，fresh.go 应仍可见：\n%s", plainJoined(m))
+	}
+	if rowIdx(m, "order/") < 0 {
+		t.Fatalf("展开的目录应仍显示子项：\n%s", plainJoined(m))
+	}
+}
+
+func TestBrowseOtherTabTickDoesNotStallFilesRefresh(t *testing.T) {
+	cases := []struct {
+		name string
+		key  string
+	}{
+		{"变更页的定时刷新", "2"},
+		{"图谱页的定时刷新", "3"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFilesModel(t, false)
+			m := key(f.m, runes(c.key))
+			m = refresh(refresh(m))
+			m = key(m, runes("1"))
+			if m.tab != tabFiles {
+				t.Fatalf("应切回文件页：%d", m.tab)
+			}
+			putFile(t, f.root, "later.txt", []byte("x"))
+			m = refresh(m)
+			if rowIdx(m, "later.txt") < 0 {
+				t.Fatalf("切回文件页后刷新应能继续，later.txt 应出现：\n%s", plainJoined(m))
+			}
+		})
+	}
+}
+
+func TestBrowseDeletedFileAfterCursorMovedToDir(t *testing.T) {
+	m := openOrderGo(t)
+	root := m.repo.Root
+	if hdr, _ := detailPlain(m); !strings.Contains(hdr, "order.go") {
+		t.Fatalf("测试前提：右侧应显示 order.go：%q", hdr)
+	}
+	if err := os.Remove(filepath.Join(root, "internal", "order", "order.go")); err != nil {
+		t.Fatal(err)
+	}
+	dirMsg := dirRefreshCmd(m.repo, m.fileReqs())()
+	nm, c := m.Update(dirMsg)
+	m = drain(nm.(Model), c)
+	if got := cursorRow(m); !strings.Contains(got, "order/") {
+		t.Fatalf("测试前提：目录读取后光标应移到 order/ 上：%q\n%s", got, plainJoined(m))
+	}
+
+	m = refresh(m)
+	hdr, rows := detailPlain(m)
+	if !strings.Contains(hdr, "order.go") {
+		t.Fatalf("标题栏应仍是原文件名：%q", hdr)
+	}
+	if rows[0] != "" || rows[1] != "   文件已不存在" {
+		t.Fatalf("定时刷新后右侧应显示「文件已不存在」，而不是旧内容：\n%s", strings.Join(rows, "\n"))
+	}
+}
+
+func TestBrowsePinnedFileFollowsOwnPath(t *testing.T) {
+	m := newFlatModel(t, map[string]string{"a.txt": "AAA\n", "b.txt": "OLD\n", "c.txt": "CCC\n"}).m
+	root := m.repo.Root
+	m = moveTo(t, m, "b.txt")
+	if hdr, rows := detailPlain(m); !strings.Contains(hdr, "b.txt") || !strings.Contains(rows[0], "OLD") {
+		t.Fatalf("测试前提：右侧应显示 b.txt：%q %q", hdr, rows[0])
+	}
+	if err := os.Remove(filepath.Join(root, "b.txt")); err != nil {
+		t.Fatal(err)
+	}
+	m = refresh(m)
+	if got := cursorRow(m); !strings.HasSuffix(got, "a.txt") {
+		t.Fatalf("测试前提：b.txt 被删后光标应被动落到 a.txt：%q", got)
+	}
+
+	putFile(t, root, "b.txt", []byte("NEW\n"))
+	m = refresh(refresh(m))
+	hdr, rows := detailPlain(m)
+	if !strings.Contains(hdr, "b.txt") || !strings.Contains(rows[0], "NEW") {
+		t.Fatalf("b.txt 重建后右侧应按自身路径刷新为新内容：%q\n%s", hdr, strings.Join(rows, "\n"))
+	}
+
+	m = moveTo(t, m, "c.txt")
+	hdr, rows = detailPlain(m)
+	if !strings.Contains(hdr, "c.txt") || !strings.Contains(rows[0], "CCC") {
+		t.Fatalf("用户主动移到 c.txt 后右侧应切到 c.txt：%q\n%s", hdr, strings.Join(rows, "\n"))
+	}
+}
+
+func TestBrowseSwitchRepoWhileFirstReadPending(t *testing.T) {
+	for _, lateArrival := range []bool{false, true} {
+		name := "旧仓库的首轮读取始终没回来"
+		if lateArrival {
+			name = "旧仓库的首轮读取在换仓库之后才回来"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newFlatModel(t, map[string]string{"old.txt": "x\n"})
+			m := New(f.root, Options{})
+			m.w, m.h = 120, 30
+			oldPending := collect(m.Init())
+			if countDirLists(oldPending) == 0 {
+				t.Fatal("测试前提：启动应发出目录读取")
+			}
+
+			other := t.TempDir()
+			if out, err := exec.Command("git", "-C", other, "init", "-q", "-b", "main").CombinedOutput(); err != nil {
+				t.Fatalf("git init: %v\n%s", err, out)
+			}
+			putFile(t, other, "newrepo.txt", []byte("y\n"))
+			m.repos = []repoEntry{{path: f.root, rel: "a"}, {path: other, rel: "b"}}
+			cmd := m.switchRepo(1)
+			if cmd == nil {
+				t.Fatal("切换仓库应返回加载命令")
+			}
+			newPending := collect(cmd)
+			if lateArrival {
+				m = feed(m, oldPending)
+			}
+			m = feed(m, newPending)
+
+			nm, tc := m.Update(tickMsg{})
+			m = nm.(Model)
+			msgs := collect(tc)
+			if countDirLists(msgs) == 0 {
+				t.Fatal("换仓库后定时刷新应能发出目录读取")
+			}
+			m = feed(m, msgs)
+			if rowIdx(m, "newrepo.txt") < 0 || rowIdx(m, "old.txt") >= 0 {
+				t.Fatalf("树应显示新仓库的内容：\n%s", plainJoined(m))
+			}
+		})
+	}
+}

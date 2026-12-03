@@ -691,3 +691,91 @@ func TestTabBarRightButtonsHideThresholds(t *testing.T) {
 		}
 	})
 }
+
+func TestBrowseDirReadNotReissuedUntilResult(t *testing.T) {
+	cases := []struct {
+		name  string
+		start func(t *testing.T, f wtFilesFixture) (Model, []tea.Msg)
+	}{
+		{"启动", func(t *testing.T, f wtFilesFixture) (Model, []tea.Msg) {
+			m := New(f.main, Options{})
+			m.w, m.h = 120, 30
+			m.tab = tabFiles
+			return m, collect(m.Init())
+		}},
+		{"按 r 手动刷新", func(t *testing.T, f wtFilesFixture) (Model, []tea.Msg) {
+			nm, c := f.m.Update(runes("r"))
+			return nm.(Model), collect(c)
+		}},
+		{"切换工作区", func(t *testing.T, f wtFilesFixture) (Model, []tea.Msg) {
+			m := f.m
+			cmd := (&m).switchWorktree(1)
+			return m, collect(cmd)
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newWTFilesFixture(t, false)
+			m, pending := c.start(t, f)
+			if countDirLists(pending) == 0 {
+				t.Fatal("测试前提：该操作应发出目录读取")
+			}
+			if m.tab != tabFiles {
+				t.Fatalf("测试前提：应在文件页：%d", m.tab)
+			}
+
+			nm, tc := m.Update(tickMsg{})
+			m = nm.(Model)
+			if n := countDirLists(collect(tc)); n != 0 {
+				t.Fatalf("结果回来之前定时刷新不应再发目录读取，实际 %d 条", n)
+			}
+
+			m = feed(m, pending)
+			_, tc = m.Update(tickMsg{})
+			if n := countDirLists(collect(tc)); n == 0 {
+				t.Fatal("结果回来后下一次定时刷新应照常发出目录读取")
+			}
+		})
+	}
+}
+
+func TestBrowseTabSwitchWhileRevealPending(t *testing.T) {
+	f := newWTFilesFixture(t, false)
+	addFiles(t, f.feat, 60)
+	m := openFileInTree(t, f.m, "internal/", "order/", "order.go")
+	cmd := (&m).switchWorktree(1)
+	var dirMsgs, others []tea.Msg
+	for _, msg := range collect(cmd) {
+		if _, ok := msg.(dirListMsg); ok {
+			dirMsgs = append(dirMsgs, msg)
+		} else {
+			others = append(others, msg)
+		}
+	}
+	if len(dirMsgs) == 0 {
+		t.Fatal("测试前提：切换应发出目录读取")
+	}
+	m = feed(m, others)
+	m = key(m, runes("2"))
+	if m.tab != tabChanges {
+		t.Fatalf("测试前提：应在变更页：%d", m.tab)
+	}
+	m = wheelDown(wheelDown(wheelDown(m)))
+	off, cur := m.offset[tabChanges], m.cursor[tabChanges]
+	if off == 0 {
+		t.Fatalf("测试前提：变更页应已滚动（行数 %d）", len(m.rows))
+	}
+
+	for _, msg := range dirMsgs {
+		m = send(m, msg)
+	}
+	if m.offset[tabChanges] != off || m.cursor[tabChanges] != cur {
+		t.Fatalf("目录读取结果到达不应改变变更页的滚动位置/光标：offset %d→%d cursor %d→%d",
+			off, m.offset[tabChanges], cur, m.cursor[tabChanges])
+	}
+
+	m = key(m, runes("1"))
+	if got := cursorRow(m); !strings.HasSuffix(got, "order.go") {
+		t.Fatalf("切回文件页后光标应在 order.go 上：%q\n%s", got, plainJoined(m))
+	}
+}
