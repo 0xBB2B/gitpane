@@ -326,7 +326,9 @@ func fileDetail(key, p string, fc gitx.FileContent, err error, prev detailView) 
 		v.fc = &fc
 		text := strings.TrimSuffix(fc.Text, "\n")
 		if fc.Text != "" {
-			for i, s := range strings.Split(text, "\n") {
+			parts := strings.Split(text, "\n")
+			v.lines = make([]dline, 0, len(parts)+2)
+			for i, s := range parts {
 				v.lines = append(v.lines, dline{kind: dFileText, new: i + 1, text: s})
 			}
 		}

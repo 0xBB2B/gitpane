@@ -142,9 +142,7 @@ type Model struct {
 
 	sel selState // 鼠标拖动选中的文字
 
-	lastClickRow int
-	lastClickAt  time.Time
-	quitArmedAt  time.Time
+	quitArmedAt time.Time
 }
 
 // New 创建界面。dir 可以是仓库内任意目录。
@@ -162,7 +160,7 @@ func New(dir string, opts Options) Model {
 	sp.Style = fg(cAccent)
 
 	m := Model{dir: dir, opts: opts, collapsed: map[string]bool{}, fileFold: map[string]bool{}, vcache: &rowsCache{},
-		graphLimit: graphPage, input: ti, spin: sp, lastClickRow: -1}
+		graphLimit: graphPage, input: ti, spin: sp}
 	var dp detailPrefs
 	m.split, dp = loadLayout()
 	m.wrap = dp.wrapOn()

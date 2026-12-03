@@ -571,9 +571,6 @@ func (m Model) handleMouse(ev tea.MouseMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) clickRow(idx, x int) tea.Cmd {
-	double := idx == m.lastClickRow && time.Since(m.lastClickAt) < 400*time.Millisecond
-	m.lastClickRow, m.lastClickAt = idx, time.Now()
-
 	switch m.tab {
 	case tabChanges:
 		r := m.rows[idx]
@@ -596,7 +593,6 @@ func (m *Model) clickRow(idx, x int) tea.Cmd {
 		}
 		return m.moveCursor(idx)
 	default:
-		_ = double
 		return m.moveCursor(idx)
 	}
 }

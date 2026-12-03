@@ -433,7 +433,7 @@ func (m Model) viewTabs() string {
 	}
 	if rest := end - x; rest > 0 {
 		segs = append(segs, sg(" "+strings.Repeat("─", rest-1)+" ", fg(cGuide)))
-		x = end
+		x = end + 1
 	}
 	for _, b := range rb {
 		if b.x0 > x {
@@ -480,8 +480,14 @@ func (m Model) tabRightButtons() []button {
 		bs[i].x1, bs[i].x0 = x, x-w
 		x -= w + 1
 	}
-	if len(bs) > 0 && bs[0].x0 < 28 {
-		return nil // 太窄就不显示
+	if len(bs) > 0 {
+		tabsEnd := 0
+		if tabs := m.tabButtons(); len(tabs) > 0 {
+			tabsEnd = tabs[len(tabs)-1].x1
+		}
+		if bs[0].x0 < 28 || bs[0].x0 < tabsEnd+1 {
+			return nil
+		}
 	}
 	return bs
 }

@@ -1729,3 +1729,54 @@ func TestFileContentRefreshWidensLineNumbers(t *testing.T) {
 		t.Fatalf("第 10 行应是 %q：%q", want, rows[9])
 	}
 }
+
+func TestFileContentMemoryPerLine(t *testing.T) {
+	const lines = 500000
+	const maxBytesPerLine = 110
+	const maxTotalBytesPerLine = 220
+	f := newFilesModel(t, false)
+	putFile(t, f.root, "short.txt", []byte(strings.Repeat("x\n", lines)))
+	m := refresh(f.m)
+	m, cmd := moveToLazy(t, m, "short.txt")
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	msgs := collect(cmd)
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	delta := int64(after.HeapAlloc) - int64(before.HeapAlloc)
+	runtime.KeepAlive(msgs)
+
+	m = feed(m, msgs)
+	_ = m.View()
+	msgs = nil
+	runtime.GC()
+	var total runtime.MemStats
+	runtime.ReadMemStats(&total)
+	totalDelta := int64(total.HeapAlloc) - int64(before.HeapAlloc)
+	runtime.KeepAlive(m)
+
+	if n := len(m.visibleDetail()); n != lines {
+		t.Fatalf("应显示 %d 行，实际 %d", lines, n)
+	}
+	m.detailOff = lines
+	m.clampOffset()
+	_, rows := detailPlain(m)
+	last := ""
+	for _, r := range rows {
+		if r != "" {
+			last = r
+		}
+	}
+	if want := fmt.Sprintf("%d  x", lines); !strings.Contains(last, want) {
+		t.Fatalf("最后一行应含 %q：%q", want, last)
+	}
+
+	if per := float64(delta) / lines; per > maxBytesPerLine {
+		t.Errorf("构建详情后每行占内存 %.1f 字节，应不超过 %d", per, maxBytesPerLine)
+	}
+	if per := float64(totalDelta) / lines; per > maxTotalBytesPerLine {
+		t.Errorf("进模型并渲染后每行总占内存 %.1f 字节，应不超过 %d", per, maxTotalBytesPerLine)
+	}
+}

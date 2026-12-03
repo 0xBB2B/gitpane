@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/0xBB2B/gitpane/internal/gitx"
+	"github.com/0xBB2B/gitpane/internal/i18n"
 )
 
 func TestSwitchWorktree(t *testing.T) {
@@ -407,5 +409,285 @@ func TestFilesGoneWorktreeFallsBackToMain(t *testing.T) {
 		}
 		nm, cmd := m.Update(msg)
 		check(t, f, drain(nm.(Model), cmd))
+	})
+}
+
+type tabBtnSpan struct {
+	label  string
+	x0, x1 int // 含左右内边距，列号从 0 起，x1 不含
+}
+
+func tabBarSpans(t *testing.T, line string, labels []string) []tabBtnSpan {
+	t.Helper()
+	var out []tabBtnSpan
+	for _, l := range labels {
+		i := strings.Index(line, l)
+		if i < 0 {
+			t.Fatalf("标签栏没有 %q：%q", l, line)
+		}
+		c := textWidth(line[:i])
+		out = append(out, tabBtnSpan{l, c - 1, c + textWidth(l) + 1})
+	}
+	return out
+}
+
+func TestTabBarRightButtonsLayoutAndClick(t *testing.T) {
+	cases := []struct {
+		name    string
+		tab     tab
+		setup   func(m Model) Model
+		labels  []string
+		firedBy []func(before, after Model) bool // 与 labels 一一对应
+	}{
+		{
+			name:   "文件页只有工作区按钮",
+			tab:    tabFiles,
+			labels: []string{"工作区：app ▾"},
+			firedBy: []func(b, a Model) bool{
+				func(b, a Model) bool { return a.wtPicking },
+			},
+		},
+		{
+			name:   "变更页工作区加全部折叠",
+			tab:    tabChanges,
+			labels: []string{"工作区：app ▾", icons.dirClosed + " 全部折叠"},
+			firedBy: []func(b, a Model) bool{
+				func(b, a Model) bool { return a.wtPicking },
+				func(b, a Model) bool { return strings.Contains(viewLine(a, 1), icons.dirOpen+" 全部展开") },
+			},
+		},
+		{
+			name:   "图谱页筛选后的清除加分支按钮",
+			tab:    tabGraph,
+			setup:  func(m Model) Model { m.graphRefs = []string{"main"}; return m },
+			labels: []string{"✕ 全部", "main ▾"},
+			firedBy: []func(b, a Model) bool{
+				func(b, a Model) bool { return len(a.graphRefs) == 0 },
+				func(b, a Model) bool { return a.picking },
+			},
+		},
+		{
+			name:   "图谱页没筛选时只有全部分支",
+			tab:    tabGraph,
+			labels: []string{"全部分支 ▾"},
+			firedBy: []func(b, a Model) bool{
+				func(b, a Model) bool { return a.picking },
+			},
+		},
+	}
+	for _, c := range cases {
+		for _, w := range []int{80, 120} {
+			t.Run(fmt.Sprintf("%s/宽%d", c.name, w), func(t *testing.T) {
+				f := newWTFilesFixture(t, false)
+				m := f.m
+				m.w, m.h = w, 30
+				m.tab = c.tab
+				if c.setup != nil {
+					m = c.setup(m)
+				}
+				line := viewLine(m, 1)
+				spans := tabBarSpans(t, line, c.labels)
+
+				t.Run("布局", func(t *testing.T) {
+					if got := textWidth(line); got != w {
+						t.Fatalf("标签栏宽 %d，应为 %d：%q", got, w, line)
+					}
+					last := spans[len(spans)-1]
+					if last.x1 != w-1 {
+						t.Fatalf("最后一个按钮应在第 %d 列前结束（右边留 1 列空白），实际 %d：%q", w-1, last.x1, line)
+					}
+					if !strings.HasSuffix(line, last.label+"  ") {
+						t.Fatalf("最后一个按钮右内边距后应恰好 1 列空白到行尾：%q", line)
+					}
+					for i := 1; i < len(spans); i++ {
+						if gap := spans[i].x0 - spans[i-1].x1; gap != 1 {
+							t.Fatalf("按钮 %q 和 %q 之间应隔 1 列空白，实际 %d", spans[i-1].label, spans[i].label, gap)
+						}
+					}
+					first := spans[0]
+					before := line[:strings.Index(line, first.label)]
+					if !strings.HasSuffix(before, "─  ") {
+						t.Fatalf("最后一根横线和第一个按钮的左内边距之间应恰好 1 列空白：%q", before)
+					}
+				})
+
+				t.Run("点击", func(t *testing.T) {
+					for i, s := range spans {
+						for _, x := range []int{s.x0, s.x1 - 1} {
+							after := click(m, x, 1, tea.MouseButtonLeft)
+							if !c.firedBy[i](m, after) {
+								t.Fatalf("单击 %q 的第 %d 列应触发它", s.label, x)
+							}
+						}
+						after := click(m, s.x0-1, 1, tea.MouseButtonLeft)
+						for j := range spans {
+							if c.firedBy[j](m, after) {
+								t.Fatalf("单击 %q 左边相邻的空白列 %d 不应触发 %q", s.label, s.x0-1, spans[j].label)
+							}
+						}
+					}
+				})
+			})
+		}
+	}
+}
+
+func TestTabBarWithoutRightButtonsRuleEndsAtSecondLastColumn(t *testing.T) {
+	for _, w := range []int{80, 120} {
+		t.Run(fmt.Sprintf("宽%d", w), func(t *testing.T) {
+			m := newWTFilesFixture(t, true).m
+			m.w, m.h = w, 30
+			m.tab = tabFiles
+			line := viewLine(m, 1)
+			if textWidth(line) != w || !strings.HasSuffix(line, "─ ") || strings.HasSuffix(line, "─  ") {
+				t.Fatalf("没有右端按钮时横线应画到倒数第 2 列、最后一列空白：%q", line)
+			}
+		})
+	}
+}
+
+func TestTabBarRightButtonsNeverOverlapTabs(t *testing.T) {
+	cases := []struct {
+		name  string
+		files int
+	}{
+		{"变更数 5", 5},
+		{"变更数 123", 123},
+	}
+	for _, c := range cases {
+		for w := 40; w <= 90; w++ {
+			t.Run(fmt.Sprintf("%s/宽%d", c.name, w), func(t *testing.T) {
+				old := i18n.Current()
+				t.Cleanup(func() { i18n.Set(old) })
+				i18n.Set(i18n.En)
+				f := newWTFilesFixture(t, false)
+				m := f.m
+				m.w, m.h = w, 30
+				m.tab = tabChanges
+				st := *m.status
+				st.Files = make([]gitx.File, c.files)
+				m.status = &st
+
+				wt := i18n.Tf("工作区：%s", "app") + " ▾"
+				fold := icons.dirClosed + i18n.T(" 全部折叠")
+				line := viewLine(m, 1)
+				tabs := m.tabButtons()
+				last := tabs[len(tabs)-1]
+
+				hasWT, hasFold := strings.Contains(line, wt), strings.Contains(line, fold)
+				partial := !hasWT && strings.Contains(line, strings.Fields(wt)[0])
+				if partial {
+					t.Fatalf("按钮文字被截断：%q", line)
+				}
+				if strings.Contains(line, strings.Fields(fold)[1]) && !hasFold {
+					t.Fatalf("折叠按钮文字被截断：%q", line)
+				}
+				if hasFold && !hasWT {
+					t.Fatalf("工作区按钮不显示时折叠按钮也不该单独显示：%q", line)
+				}
+				if hasWT {
+					spans := tabBarSpans(t, line, []string{wt})
+					if gap := spans[0].x0 - last.x1; gap < 1 {
+						t.Fatalf("最后一个标签末端（第 %d 列）和第一个按钮左内边距（第 %d 列）之间应至少隔 1 列空白：%q", last.x1, spans[0].x0, line)
+					}
+				}
+				for x := last.x0; x < last.x1; x++ {
+					after := click(m, x, 1, tea.MouseButtonLeft)
+					if after.tab != tabGraph || after.wtPicking {
+						t.Fatalf("单击最后一个标签的第 %d 列应切到图谱页且不打开工作区面板：tab=%v wtPicking=%v：%q", x, after.tab, after.wtPicking, line)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestTabBarRightButtonsHideThresholds(t *testing.T) {
+	btnW := func(label string) int { return textWidth(label) + 2 }
+
+	t.Run("中文文件页第一个按钮左边界 28 列起显示", func(t *testing.T) {
+		wt := i18n.Tf("工作区：%s", "app") + " ▾"
+		base := 1 + btnW(wt) + 28
+		cases := []struct {
+			name string
+			w    int
+			want bool
+		}{
+			{"左边界恰好 28", base, true},
+			{"左边界 27", base - 1, false},
+		}
+		for _, c := range cases {
+			t.Run(c.name, func(t *testing.T) {
+				m := newWTFilesFixture(t, false).m
+				m.w, m.h = c.w, 30
+				m.tab = tabFiles
+				if got := strings.Contains(viewLine(m, 1), wt); got != c.want {
+					t.Fatalf("宽 %d 按钮显示=%v，应为 %v：%q", c.w, got, c.want, viewLine(m, 1))
+				}
+			})
+		}
+	})
+
+	t.Run("英文变更页变更数 123 按钮显示与否只看 28 列门槛和与标签的间隔", func(t *testing.T) {
+		old := i18n.Current()
+		t.Cleanup(func() { i18n.Set(old) })
+		i18n.Set(i18n.En)
+		wt := i18n.Tf("工作区：%s", "app") + " ▾"
+		fold := icons.dirClosed + i18n.T(" 全部折叠")
+		sawGap1, sawGap0 := false, false
+		for w := 40; w <= 90; w++ {
+			t.Run(fmt.Sprintf("宽%d", w), func(t *testing.T) {
+				m := newWTFilesFixture(t, false).m
+				m.w, m.h = w, 30
+				m.tab = tabChanges
+				st := *m.status
+				st.Files = make([]gitx.File, 123)
+				m.status = &st
+
+				tabs := m.tabButtons()
+				lastEnd := tabs[len(tabs)-1].x1
+				first := w - 1 - btnW(wt)
+				if w-1-btnW(fold) >= 30 {
+					first = w - 1 - btnW(fold) - 1 - btnW(wt)
+				}
+				want := first >= 28 && first-lastEnd >= 1
+				if first >= 28 && first-lastEnd == 1 {
+					sawGap1 = true
+				}
+				if first >= 28 && first-lastEnd == 0 {
+					sawGap0 = true
+				}
+				line := viewLine(m, 1)
+				if got := strings.Contains(line, wt); got != want {
+					t.Fatalf("宽 %d 第一个按钮左边界 %d、标签末端 %d：按钮显示=%v，应为 %v：%q", w, first, lastEnd, got, want, line)
+				}
+			})
+		}
+		if !sawGap1 || !sawGap0 {
+			t.Fatalf("扫描范围没有覆盖间隔 1 列(%v)和 0 列(%v)的宽度", sawGap1, sawGap0)
+		}
+	})
+
+	t.Run("折叠按钮单独靠右放时左边界 30 列起出现", func(t *testing.T) {
+		fold := icons.dirClosed + i18n.T(" 全部折叠")
+		base := 1 + btnW(fold) + 30
+		cases := []struct {
+			name string
+			w    int
+			want bool
+		}{
+			{"左边界恰好 30", base, true},
+			{"左边界 29", base - 1, false},
+		}
+		for _, c := range cases {
+			t.Run(c.name, func(t *testing.T) {
+				m := newWTFilesFixture(t, true).m
+				m.w, m.h = c.w, 30
+				m.tab = tabChanges
+				if got := strings.Contains(viewLine(m, 1), fold); got != c.want {
+					t.Fatalf("宽 %d 折叠按钮显示=%v，应为 %v：%q", c.w, got, c.want, viewLine(m, 1))
+				}
+			})
+		}
 	})
 }

@@ -30,7 +30,6 @@ const (
 	dTitle    // 提交标题
 	dInfo     // 提交作者/时间
 	dBody     // 提交正文
-	dGraph    // 分支日志里的一条提交
 	dText     // 普通文本
 	dFileText // 文件页的一行内容：单列行号
 	dErr
@@ -45,7 +44,6 @@ type dline struct {
 	text      string
 	path      string
 	add, del  int
-	g         gitx.GraphLine
 	file      int  // 所属文件标题行的下标；-1 表示不属于任何文件（提交信息等）
 	collapsed bool // 仅 dFile：该文件是否折叠（渲染时由 visibleDetail 填）
 	cont      bool // 自动换行折出来的后续行：不画行号、符号和图标
@@ -471,8 +469,6 @@ func renderDLine(l dline, w, digits int) string {
 		return paint(w, nil, sg("   "+l.text, fg(cMuted)))
 	case dBody:
 		return paint(w, nil, sg("   "+expandTabs(l.text), fg(cSub)))
-	case dGraph:
-		return renderGraphLine(l.g, w, false, "")
 	case dErr:
 		return paint(w, nil, sg(lead(" "+icons.cross+" ")+l.text, fg(cRed)))
 	case dText:
