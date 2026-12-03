@@ -103,3 +103,28 @@ func TestHelpFileAndMouseRows(t *testing.T) {
 		})
 	}
 }
+
+func TestHelpGeneralWorktreeRowAfterRefresh(t *testing.T) {
+	sec := helpSection(helpRows(t), "通用")
+	refresh := -1
+	for i, r := range sec {
+		if strings.Contains(r, "立即刷新（平时每 2 秒自动刷新）") {
+			refresh = i
+		}
+	}
+	if refresh < 0 || refresh+1 >= len(sec) {
+		t.Fatalf("「通用」组应有 r 立即刷新一行且其后还有行：%v", sec)
+	}
+	if !strings.Contains(sec[refresh+1], "切换工作区（git worktree），不会执行 git switch") {
+		t.Fatalf("t 一行应紧跟在 r 一行之后：%q", sec[refresh+1])
+	}
+}
+
+func TestHelpChangesSectionFoldRow(t *testing.T) {
+	sec := strings.Join(helpSection(helpRows(t), "变更"), "\n")
+	for _, want := range []string{"回车 / ← →", "折叠 / 展开目录；在文件上按 ← 回到所在目录"} {
+		if !strings.Contains(sec, want) {
+			t.Fatalf("「变更」组缺少 %q", want)
+		}
+	}
+}

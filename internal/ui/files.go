@@ -79,9 +79,6 @@ func (t fileTree) appendDir(rows []fileRow, dir, prefix string) []fileRow {
 		if i == len(kids)-1 {
 			self, child = prefix+"└ ", prefix+"  "
 		}
-		if dir == "" {
-			self, child = "", ""
-		}
 		r := fileRow{kind: fileFile, name: e.Name, path: e.Path, ignored: e.Ignored, guide: self}
 		if e.IsDir {
 			r.kind, r.open = fileDir, t.expanded[e.Path]
@@ -333,7 +330,7 @@ func fileDetail(key, p string, fc gitx.FileContent, err error, prev detailView) 
 				v.lines = append(v.lines, dline{kind: dFileText, new: i + 1, text: s})
 			}
 		}
-		v.digits = max(3, len(strconv.Itoa(len(v.lines))))
+		v.digits = len(strconv.Itoa(len(v.lines)))
 		if fc.Truncated {
 			v.lines = append(v.lines, dline{kind: dBlank}, dline{kind: dNoteWarn, text: i18n.Tf("文件有 %s，只显示了前 1 MB", humanSize(fc.Size))})
 		}

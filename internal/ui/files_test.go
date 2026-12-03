@@ -231,7 +231,7 @@ func TestFilesInitialRootOnly(t *testing.T) {
 	if rowIdx(m, ".git") >= 0 || rowIdx(m, ".git/") >= 0 {
 		t.Fatal("不应列出 .git")
 	}
-	if !strings.HasPrefix(strings.TrimSpace(names[len(names)-2]), ".gitignore") {
+	if !strings.HasPrefix(strings.TrimPrefix(strings.TrimPrefix(treeConnector(names[len(names)-2]), "├ "), "└ "), ".gitignore") {
 		t.Fatalf("文件行不应带 git 状态字母或增删行数：%q", names[len(names)-2])
 	}
 }
@@ -1213,8 +1213,8 @@ func TestFileContentLineNumbers(t *testing.T) {
 		prefix  string
 		content string
 	}{
-		{"第 1 行右对齐三位", 0, "   1  ", "package order"},
-		{"第 2 行", 1, "   2  ", `import "fmt"`},
+		{"第 1 行右对齐两位", 0, "  1  ", "package order"},
+		{"第 2 行", 1, "  2  ", `import "fmt"`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1228,11 +1228,11 @@ func TestFileContentLineNumbers(t *testing.T) {
 	}
 	t.Run("两位数行号仍右对齐", func(t *testing.T) {
 		for _, r := range rows {
-			if strings.HasPrefix(r, "  10  ") {
+			if strings.HasPrefix(r, " 10  ") {
 				return
 			}
 		}
-		t.Fatalf("内容区应有一行行首是 \"  10  \"（第 10 行右对齐）\n%s", strings.Join(rows, "\n"))
+		t.Fatalf("内容区应有一行行首是 \" 10  \"（第 10 行右对齐）\n%s", strings.Join(rows, "\n"))
 	})
 	t.Run("行号灰色", func(t *testing.T) {
 		trueColor(t)
@@ -1254,7 +1254,7 @@ func TestFileContentLineNumbers(t *testing.T) {
 		f := newFilesModel(t, false)
 		putFile(t, f.root, "tab.txt", []byte("\tx\n"))
 		_, rows := detailPlain(moveTo(t, refresh(f.m), "tab.txt"))
-		if want := "   1  " + "    x"; rows[0] != want {
+		if want := " 1  " + "    x"; rows[0] != want {
 			t.Fatalf("制表符应显示为 4 个空格：\n got %q\nwant %q", rows[0], want)
 		}
 	})
@@ -1268,12 +1268,12 @@ func TestFileContentWrap(t *testing.T) {
 	t.Run("默认折行且续行行号栏为空", func(t *testing.T) {
 		_, rows := detailPlain(m)
 		long := orderLongLine - 1
-		if !strings.HasPrefix(rows[long], "   5  // ") {
+		if !strings.HasPrefix(rows[long], "  5  // ") {
 			t.Fatalf("长行首行应带行号：%q", rows[long])
 		}
 		next := -1
 		for i := long + 1; i < len(rows); i++ {
-			if strings.HasPrefix(rows[i], "   6  ") {
+			if strings.HasPrefix(rows[i], "  6  ") {
 				next = i
 				break
 			}
@@ -1282,7 +1282,7 @@ func TestFileContentWrap(t *testing.T) {
 			t.Fatalf("300 字符的长行应折成至少 3 个屏幕行，下一行号出现在第 %d 行（长行在第 %d 行）\n%s", next, long, strings.Join(rows, "\n"))
 		}
 		for i := long + 1; i < next; i++ {
-			if !strings.HasPrefix(rows[i], "      ") || !strings.Contains(rows[i], "x") {
+			if !strings.HasPrefix(rows[i], "     ") || !strings.Contains(rows[i], "x") {
 				t.Fatalf("续行行号栏应留空且有内容：%q", rows[i])
 			}
 		}
@@ -1294,10 +1294,10 @@ func TestFileContentWrap(t *testing.T) {
 		}
 		_, rows := detailPlain(m)
 		long := orderLongLine - 1
-		if !strings.HasPrefix(rows[long], "   5  ") || !strings.HasSuffix(rows[long], "…") {
+		if !strings.HasPrefix(rows[long], "  5  ") || !strings.HasSuffix(rows[long], "…") {
 			t.Fatalf("截断的长行应以 … 结尾：%q", rows[long])
 		}
-		if !strings.HasPrefix(rows[long+1], "   6  ") {
+		if !strings.HasPrefix(rows[long+1], "  6  ") {
 			t.Fatalf("截断后下一行就是第 6 行：%q", rows[long+1])
 		}
 	})
@@ -1600,5 +1600,132 @@ func TestFileContentTextsTranslated(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// treeConnector 取出行里从第一个连线字符开始的部分，忽略行首的光标和留白。
+func treeConnector(row string) string {
+	if i := strings.IndexAny(row, "├└│"); i >= 0 {
+		return row[i:]
+	}
+	return row
+}
+
+func TestFilesTreeConnectors(t *testing.T) {
+	t.Run("根下条目有连线且最后一行是 └", func(t *testing.T) {
+		f := newFilesModel(t, false)
+		_, plain := listRows(f.m)
+		var names []string
+		for _, p := range plain {
+			if strings.TrimSpace(p) != "" {
+				names = append(names, treeConnector(p))
+			}
+		}
+		if len(names) < 2 {
+			t.Fatalf("根下应有多行：%v", names)
+		}
+		for i, n := range names {
+			want := "├ "
+			if i == len(names)-1 {
+				want = "└ "
+			}
+			if !strings.HasPrefix(n, want) {
+				t.Fatalf("第 %d 行应以 %q 开头：%q", i, want, n)
+			}
+		}
+		if !strings.HasSuffix(names[len(names)-1], "中文.txt") || !strings.HasPrefix(names[0], "├ ▸") {
+			t.Fatalf("首行应是 ├ ▸ 目录，末行应是 └ 中文.txt：%q / %q", names[0], names[len(names)-1])
+		}
+	})
+	t.Run("展开的目录下一层接上一层连线", func(t *testing.T) {
+		f := newFilesModel(t, false)
+		putFile(t, f.root, "internal/a.txt", []byte("a\n"))
+		m := moveTo(t, refresh(f.m), "internal/")
+		m = key(m, enter())
+		m = moveTo(t, m, "order/")
+		m = key(m, enter())
+		_, plain := listRows(m)
+		cases := []struct{ label, want string }{
+			{"order/", "│ ├ ▾"},
+			{"order.go", "│ │ └ "},
+			{"a.txt", "│ └ "},
+		}
+		for _, c := range cases {
+			got := treeConnector(plain[mustRow(t, m, c.label)])
+			if !strings.HasPrefix(got, c.want) {
+				t.Fatalf("%s 应以 %q 开头：%q", c.label, c.want, got)
+			}
+		}
+	})
+	t.Run("上一层是最后一项时接两个空格", func(t *testing.T) {
+		m := openOrderGo(t)
+		_, plain := listRows(m)
+		got := treeConnector(plain[mustRow(t, m, "order.go")])
+		if !strings.HasPrefix(got, "│   └ ") {
+			t.Fatalf("order.go 应以 %q 开头：%q", "│   └ ", got)
+		}
+	})
+}
+
+func TestFileContentLineNumberWidth(t *testing.T) {
+	cases := []struct {
+		name   string
+		lines  int
+		prefix string
+	}{
+		{"9 行是 1 位", 9, " 1  "},
+		{"28 行是 2 位", 28, "  1  "},
+		{"100 行是 3 位", 100, "   1  "},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFilesModel(t, false)
+			putFile(t, f.root, "num.txt", numberedLines("L", c.lines))
+			_, rows := detailPlain(moveTo(t, refresh(f.m), "num.txt"))
+			if want := c.prefix + "L 1"; rows[0] != want {
+				t.Fatalf("第 1 行应是 %q：%q", want, rows[0])
+			}
+		})
+	}
+	t.Run("折出来的续行行号栏留空且宽度同按位数", func(t *testing.T) {
+		f := newFilesModel(t, false)
+		body := string(numberedLines("L", 28))
+		putFile(t, f.root, "wrap.txt", []byte(strings.Repeat("x", 300)+"\n"+body))
+		_, rows := detailPlain(moveTo(t, refresh(f.m), "wrap.txt"))
+		if !strings.HasPrefix(rows[0], "  1  xxx") {
+			t.Fatalf("长行首行应是 2 位行号栏：%q", rows[0])
+		}
+		if !strings.HasPrefix(rows[1], "     x") {
+			t.Fatalf("续行应是 5 列空白后接内容：%q", rows[1])
+		}
+	})
+}
+
+func TestFileContentEmptyFile(t *testing.T) {
+	f := newFilesModel(t, false)
+	putFile(t, f.root, "empty.txt", []byte{})
+	hdr, rows := detailPlain(moveTo(t, refresh(f.m), "empty.txt"))
+	if !strings.Contains(hdr, "empty.txt") {
+		t.Fatalf("标题栏应有文件名：%q", hdr)
+	}
+	if !allBlank(rows) {
+		t.Fatalf("空文件内容区不应有行号行：\n%s", strings.Join(rows, "\n"))
+	}
+}
+
+func TestFileContentRefreshWidensLineNumbers(t *testing.T) {
+	f := newFilesModel(t, false)
+	putFile(t, f.root, "grow.txt", numberedLines("L", 9))
+	m := moveTo(t, refresh(f.m), "grow.txt")
+	if _, rows := detailPlain(m); rows[0] != " 1  L 1" {
+		t.Fatalf("9 行时第 1 行应是 1 位行号栏：%q", rows[0])
+	}
+	putFile(t, f.root, "grow.txt", numberedLines("L", 10))
+	_, rows := detailPlain(refresh(m))
+	if want := "  1  L 1"; rows[0] != want {
+		t.Fatalf("追加到 10 行后第 1 行应是 %q：%q", want, rows[0])
+	}
+	if want := " 10  L 10"; rows[9] != want {
+		t.Fatalf("第 10 行应是 %q：%q", want, rows[9])
 	}
 }
