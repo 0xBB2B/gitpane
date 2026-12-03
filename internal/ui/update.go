@@ -67,6 +67,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.statusErr = ""
 		m.stats = msg.stats
 		m.applyStatus(msg.st)
+		if m.tab == tabFiles {
+			return m, nil // 文件页的详情只跟用户移动光标走，目录树被动挪动光标时右侧保持原样
+		}
 		return m, m.syncDetail()
 
 	case copiedMsg:
@@ -579,7 +582,8 @@ func (m *Model) clickRow(idx, x int) tea.Cmd {
 	case tabFiles:
 		m.cursor[tabFiles] = idx
 		if m.files.rows[idx].kind == fileDir {
-			return m.toggleFileDir(!m.files.rows[idx].open)
+			toggle := m.toggleFileDir(!m.files.rows[idx].open)
+			return tea.Batch(toggle, m.syncDetail())
 		}
 		return m.moveCursor(idx)
 	default:

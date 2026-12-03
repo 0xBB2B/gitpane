@@ -27,12 +27,16 @@ const (
 	dStat    // --stat 的一行
 	dStatSum // --stat 的汇总
 	dBlank
-	dTitle // 提交标题
-	dInfo  // 提交作者/时间
-	dBody  // 提交正文
-	dGraph // 分支日志里的一条提交
-	dText  // 普通文本
+	dTitle    // 提交标题
+	dInfo     // 提交作者/时间
+	dBody     // 提交正文
+	dGraph    // 分支日志里的一条提交
+	dText     // 普通文本
+	dFileText // 文件页的一行内容：单列行号
 	dErr
+	dNote     // 文件页右侧提示：灰色
+	dNoteErr  // 文件页右侧提示：读取失败
+	dNoteWarn // 文件页右侧提示：截断
 )
 
 type dline struct {
@@ -53,8 +57,9 @@ type detailView struct {
 	key    string
 	head   detailHead
 	lines  []dline
-	digits int // 行号宽度
-	files  int // 多文件详情（提交）里的文件数；0 表示不分文件
+	digits int               // 行号宽度
+	fc     *gitx.FileContent // 文件页读到的内容，刷新时据此判断有没有变
+	files  int               // 多文件详情（提交）里的文件数；0 表示不分文件
 }
 
 // indexFiles 给每一行标上所属文件，返回文件数。文件前的空行算上一个文件的，
@@ -350,6 +355,12 @@ func dlinePrefix(k dkind, w, digits int) int {
 		return 5
 	case dText:
 		return 1
+	case dFileText:
+		return digits + 3
+	case dNote, dNoteWarn:
+		return 3
+	case dNoteErr:
+		return lipgloss.Width(icons.cross) + 4
 	case dErr:
 		return lipgloss.Width(icons.cross) + 2
 	}
@@ -373,7 +384,7 @@ func wrapDLine(l dline, w, digits int) []string {
 	}
 	var wrapped string
 	switch l.kind {
-	case dCtx, dAdd, dDel:
+	case dCtx, dAdd, dDel, dFileText:
 		wrapped = ansi.Hardwrap(text, avail, true)
 	default:
 		wrapped = ansi.Wrap(text, avail, "")
@@ -466,6 +477,14 @@ func renderDLine(l dline, w, digits int) string {
 		return paint(w, nil, sg(lead(" "+icons.cross+" ")+l.text, fg(cRed)))
 	case dText:
 		return paint(w, nil, sg(" "+l.text, fg(cMuted)))
+	case dFileText:
+		return paint(w, nil, sg(" "+num(l.new, digits)+"  ", gut), sg(expandTabs(l.text), fg(cText)))
+	case dNote:
+		return paint(w, nil, sg("   "+l.text, fg(cMuted)))
+	case dNoteWarn:
+		return paint(w, nil, sg("   "+l.text, fg(cYellow)))
+	case dNoteErr:
+		return paint(w, nil, sg(lead("   "+icons.cross+" ")+l.text, fg(cRed)))
 	}
 	return strings.Repeat(" ", w)
 }

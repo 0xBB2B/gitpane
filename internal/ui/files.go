@@ -2,15 +2,18 @@ package ui
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/0xBB2B/gitpane/internal/gitx"
+	"github.com/0xBB2B/gitpane/internal/i18n"
 )
 
 type fileKind int
@@ -264,5 +267,48 @@ func (m *Model) fileLeft() tea.Cmd {
 		m.cursor[tabFiles] = m.findFileRow(fileDir, target)
 	}
 	m.ensureVisible()
-	return nil
+	return m.syncDetail()
+}
+
+func humanSize(n int64) string {
+	switch {
+	case n < 1<<10:
+		return fmt.Sprintf("%d B", n)
+	case n < 1<<20:
+		return fmt.Sprintf("%d KB", n>>10)
+	}
+	return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+}
+
+func fileDetail(key, p string, fc gitx.FileContent, err error, prev detailView) detailView {
+	if err == nil && prev.key == key && prev.fc != nil && *prev.fc == fc {
+		return prev
+	}
+	dir, name := path.Split(p)
+	v := detailView{key: key, head: detailHead{icon: fileIcon(name), name: name, dir: strings.TrimSuffix(dir, "/")}}
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		v.lines = []dline{{kind: dBlank}, {kind: dNote, text: i18n.T("文件已不存在")}}
+	case err != nil:
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			err = pe.Err
+		}
+		v.lines = []dline{{kind: dBlank}, {kind: dNoteErr, text: i18n.Tf("无法读取：%s", err.Error())}}
+	case fc.Binary:
+		v.lines = []dline{{kind: dBlank}, {kind: dNote, text: i18n.Tf("二进制文件，不显示内容 · %s", humanSize(fc.Size))}}
+	default:
+		v.fc = &fc
+		text := strings.TrimSuffix(fc.Text, "\n")
+		if fc.Text != "" {
+			for i, s := range strings.Split(text, "\n") {
+				v.lines = append(v.lines, dline{kind: dFileText, new: i + 1, text: s})
+			}
+		}
+		v.digits = max(3, len(strconv.Itoa(len(v.lines))))
+		if fc.Truncated {
+			v.lines = append(v.lines, dline{kind: dBlank}, dline{kind: dNoteWarn, text: i18n.Tf("文件有 %s，只显示了前 1 MB", humanSize(fc.Size))})
+		}
+	}
+	return v
 }

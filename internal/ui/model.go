@@ -345,13 +345,24 @@ func (m Model) detailTarget() (string, func() detailView) {
 			v.files = indexFiles(v.lines)
 			return v
 		}
+	case tabFiles:
+		r, ok := m.currentFileRow()
+		if !ok || r.kind != fileFile {
+			return "", nil
+		}
+		key := "p\x00" + repo.Root + "\x00" + r.path
+		prev := m.detail
+		return key, func() detailView {
+			fc, err := repo.ReadFile(r.path)
+			return fileDetail(key, r.path, fc, err, prev)
+		}
 	}
 	return "", nil
 }
 
 func (m Model) detailCmd() tea.Cmd {
-	_, load := m.detailTarget()
-	if load == nil {
+	key, load := m.detailTarget()
+	if load == nil || key != m.detailKey {
 		return nil
 	}
 	return func() tea.Msg { return detailMsg{view: load()} }

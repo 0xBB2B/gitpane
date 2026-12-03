@@ -968,3 +968,637 @@ func TestFilesExpandNotBlockedByInFlightRefresh(t *testing.T) {
 		t.Fatalf("上一轮刷新未回来时展开目录仍应读取并显示子项：\n%s", plainJoined(m))
 	}
 }
+
+func putFile(t *testing.T, root, rel string, data []byte) {
+	t.Helper()
+	p := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func numberedLines(prefix string, n int) []byte {
+	var b strings.Builder
+	for i := 1; i <= n; i++ {
+		fmt.Fprintf(&b, "%s %d\n", prefix, i)
+	}
+	return []byte(b.String())
+}
+
+const orderLongLine = 5
+
+func orderGoSource() []byte {
+	lines := []string{
+		"package order",
+		`import "fmt"`,
+		"func A() {",
+		"\tfmt.Println(\"a\")",
+		"// " + strings.Repeat("x", 297),
+		"}",
+	}
+	for i := 0; i < 60; i++ {
+		lines = append(lines, fmt.Sprintf("var v%d = %d", i, i))
+	}
+	return []byte(strings.Join(lines, "\n") + "\n")
+}
+
+func moveToLazy(t *testing.T, m Model, label string) (Model, tea.Cmd) {
+	t.Helper()
+	i := mustRow(t, m, label)
+	m = key(m, runes("g"))
+	for ; i > 1; i-- {
+		m = key(m, runes("j"))
+	}
+	nm, cmd := m.Update(runes("j"))
+	return nm.(Model), cmd
+}
+
+func openOrderGo(t *testing.T) Model {
+	t.Helper()
+	f := newFilesModel(t, false)
+	putFile(t, f.root, "internal/order/order.go", orderGoSource())
+	m := moveTo(t, f.m, "internal/")
+	m = key(m, enter())
+	m = moveTo(t, m, "order/")
+	m = key(m, enter())
+	return moveTo(t, m, "order.go")
+}
+
+func detailRaw(m Model) (hdr string, rows []string) {
+	g := m.geom()
+	lines := strings.Split(m.View(), "\n")
+	cut := func(y int) string {
+		if y >= len(lines) {
+			return ""
+		}
+		return ansi.Cut(lines[y], g.detailX, g.detailX+g.detailW)
+	}
+	hdr = cut(g.detailHdrY)
+	for y := g.detailY; y < g.detailY+g.detailH; y++ {
+		rows = append(rows, cut(y))
+	}
+	return
+}
+
+func detailPlain(m Model) (hdr string, rows []string) {
+	h, raws := detailRaw(m)
+	hdr = strings.TrimRight(ansi.Strip(h), " ")
+	for _, r := range raws {
+		rows = append(rows, strings.TrimRight(ansi.Strip(r), " "))
+	}
+	return
+}
+
+func paneText(m Model) string {
+	h, rows := detailPlain(m)
+	return h + "\n" + strings.Join(rows, "\n")
+}
+
+func styleAt(t *testing.T, raw, sub string) string {
+	t.Helper()
+	plain := ansi.Strip(raw)
+	i := strings.Index(plain, sub)
+	if i < 0 {
+		t.Fatalf("行里没有 %q：%q", sub, plain)
+	}
+	cells := perChar(raw)
+	pos := len([]rune(plain[:i]))
+	return strings.SplitN(cells[pos], "=", 2)[1]
+}
+
+func colorParams(c lipgloss.TerminalColor) string {
+	return strings.SplitN(perChar(fg(c).Render("x"))[0], "=", 2)[1]
+}
+
+func hasParams(got, want string) bool {
+	have := map[string]bool{}
+	for _, g := range strings.Split(got, ",") {
+		have[g] = true
+	}
+	for _, w := range strings.Split(want, ",") {
+		if !have[w] {
+			return false
+		}
+	}
+	return true
+}
+
+func trueColor(t *testing.T) {
+	t.Helper()
+	oldP, oldD := lipgloss.ColorProfile(), lipgloss.HasDarkBackground()
+	t.Cleanup(func() {
+		lipgloss.SetColorProfile(oldP)
+		lipgloss.SetHasDarkBackground(oldD)
+	})
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	lipgloss.SetHasDarkBackground(true)
+}
+
+func allBlank(rows []string) bool {
+	for _, r := range rows {
+		if strings.TrimSpace(r) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func TestHumanSize(t *testing.T) {
+	cases := []struct {
+		n    int64
+		want string
+	}{
+		{0, "0 B"},
+		{500, "500 B"},
+		{1023, "1023 B"},
+		{1024, "1 KB"},
+		{248 * 1024, "248 KB"},
+		{1024 * 1024, "1.0 MB"},
+		{3565158, "3.4 MB"},
+		{1572864, "1.5 MB"},
+	}
+	for _, c := range cases {
+		t.Run(c.want, func(t *testing.T) {
+			if got := humanSize(c.n); got != c.want {
+				t.Fatalf("humanSize(%d) = %q，应为 %q", c.n, got, c.want)
+			}
+		})
+	}
+}
+
+func TestFileContentNoSelection(t *testing.T) {
+	f := newFilesModel(t, false)
+	cases := []struct {
+		name string
+		m    Model
+	}{
+		{"刚启动", f.m},
+		{"光标在目录上", moveTo(t, f.m, "internal/")},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			hdr, rows := detailPlain(c.m)
+			if !strings.Contains(hdr, "选中文件查看内容") {
+				t.Fatalf("标题栏应提示选中文件查看内容：%q", hdr)
+			}
+			if strings.Contains(hdr, "加载中") || !allBlank(rows) {
+				t.Fatalf("没选文件时内容区应为空：%q\n%s", hdr, strings.Join(rows, "\n"))
+			}
+		})
+	}
+}
+
+func TestFileContentLoading(t *testing.T) {
+	f := newFilesModel(t, false)
+	putFile(t, f.root, "live.txt", []byte("hello\n"))
+	m := refresh(f.m)
+	m, cmd := moveToLazy(t, m, "live.txt")
+	t.Run("读完之前", func(t *testing.T) {
+		hdr, rows := detailPlain(m)
+		if !strings.Contains(hdr, "加载中…") || !allBlank(rows) {
+			t.Fatalf("内容没返回时应显示加载中且内容区为空：%q\n%s", hdr, strings.Join(rows, "\n"))
+		}
+	})
+	t.Run("读完之后", func(t *testing.T) {
+		m = feed(m, collect(cmd))
+		hdr, rows := detailPlain(m)
+		if strings.Contains(hdr, "加载中") || !strings.Contains(hdr, "live.txt") {
+			t.Fatalf("读完后标题栏应是文件名：%q", hdr)
+		}
+		if !strings.Contains(rows[0], "hello") {
+			t.Fatalf("读完后应显示内容：%q", rows[0])
+		}
+	})
+}
+
+func TestFileContentHeader(t *testing.T) {
+	t.Run("子目录文件带所在目录", func(t *testing.T) {
+		hdr, _ := detailPlain(openOrderGo(t))
+		if !strings.Contains(hdr, "order.go  internal/order") {
+			t.Fatalf("标题栏应为「order.go  internal/order」：%q", hdr)
+		}
+	})
+	t.Run("根目录文件只有文件名", func(t *testing.T) {
+		f := newFilesModel(t, false)
+		putFile(t, f.root, "live.txt", []byte("hello\n"))
+		m := moveTo(t, refresh(f.m), "live.txt")
+		hdr, _ := detailPlain(m)
+		if !strings.HasSuffix(strings.TrimSpace(hdr), "live.txt") {
+			t.Fatalf("根目录文件标题栏应以文件名结尾：%q", hdr)
+		}
+	})
+	t.Run("右端滚动百分比", func(t *testing.T) {
+		m := openOrderGo(t)
+		g := m.geom()
+		n := len(m.visibleDetail())
+		if n <= g.detailH {
+			t.Fatalf("测试前提：内容应超过一屏，%d 行 / %d", n, g.detailH)
+		}
+		want := fmt.Sprintf("%d%%", min(100, 100*(m.detailOff+g.detailH)/n))
+		if hdr, _ := detailPlain(m); !strings.Contains(hdr, want) {
+			t.Fatalf("标题栏应含 %s：%q", want, hdr)
+		}
+	})
+}
+
+func TestFileContentLineNumbers(t *testing.T) {
+	m := openOrderGo(t)
+	_, rows := detailPlain(m)
+	cases := []struct {
+		name    string
+		row     int
+		prefix  string
+		content string
+	}{
+		{"第 1 行右对齐三位", 0, "   1  ", "package order"},
+		{"第 2 行", 1, "   2  ", `import "fmt"`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if !strings.HasPrefix(rows[c.row], c.prefix) {
+				t.Fatalf("行首应是 %q：%q", c.prefix, rows[c.row])
+			}
+			if !strings.HasPrefix(strings.TrimPrefix(rows[c.row], c.prefix), c.content) {
+				t.Fatalf("行号后应直接是 %q（没有 +/- 标记）：%q", c.content, rows[c.row])
+			}
+		})
+	}
+	t.Run("两位数行号仍右对齐", func(t *testing.T) {
+		for _, r := range rows {
+			if strings.HasPrefix(r, "  10  ") {
+				return
+			}
+		}
+		t.Fatalf("内容区应有一行行首是 \"  10  \"（第 10 行右对齐）\n%s", strings.Join(rows, "\n"))
+	})
+	t.Run("行号灰色", func(t *testing.T) {
+		trueColor(t)
+		_, raws := detailRaw(m)
+		got := styleAt(t, raws[0], "1")
+		if !hasParams(got, colorParams(cFaint)) && !hasParams(got, colorParams(cMuted)) {
+			t.Fatalf("行号应是灰色，实际 %q", got)
+		}
+	})
+	t.Run("正文 text 色", func(t *testing.T) {
+		trueColor(t)
+		_, raws := detailRaw(m)
+		got := styleAt(t, raws[0], "package")
+		if !hasParams(got, colorParams(cText)) {
+			t.Fatalf("正文应是 text 色，实际 %q", got)
+		}
+	})
+	t.Run("制表符按 4 个空格显示", func(t *testing.T) {
+		f := newFilesModel(t, false)
+		putFile(t, f.root, "tab.txt", []byte("\tx\n"))
+		_, rows := detailPlain(moveTo(t, refresh(f.m), "tab.txt"))
+		if want := "   1  " + "    x"; rows[0] != want {
+			t.Fatalf("制表符应显示为 4 个空格：\n got %q\nwant %q", rows[0], want)
+		}
+	})
+}
+
+func TestFileContentWrap(t *testing.T) {
+	m := openOrderGo(t)
+	if !m.wrap {
+		t.Fatal("测试前提：默认自动换行")
+	}
+	t.Run("默认折行且续行行号栏为空", func(t *testing.T) {
+		_, rows := detailPlain(m)
+		long := orderLongLine - 1
+		if !strings.HasPrefix(rows[long], "   5  // ") {
+			t.Fatalf("长行首行应带行号：%q", rows[long])
+		}
+		next := -1
+		for i := long + 1; i < len(rows); i++ {
+			if strings.HasPrefix(rows[i], "   6  ") {
+				next = i
+				break
+			}
+		}
+		if next < long+3 {
+			t.Fatalf("300 字符的长行应折成至少 3 个屏幕行，下一行号出现在第 %d 行（长行在第 %d 行）\n%s", next, long, strings.Join(rows, "\n"))
+		}
+		for i := long + 1; i < next; i++ {
+			if !strings.HasPrefix(rows[i], "      ") || !strings.Contains(rows[i], "x") {
+				t.Fatalf("续行行号栏应留空且有内容：%q", rows[i])
+			}
+		}
+	})
+	t.Run("w 切到截断", func(t *testing.T) {
+		m := key(m, runes("w"))
+		if m.wrap {
+			t.Fatal("按 w 后应关闭自动换行")
+		}
+		_, rows := detailPlain(m)
+		long := orderLongLine - 1
+		if !strings.HasPrefix(rows[long], "   5  ") || !strings.HasSuffix(rows[long], "…") {
+			t.Fatalf("截断的长行应以 … 结尾：%q", rows[long])
+		}
+		if !strings.HasPrefix(rows[long+1], "   6  ") {
+			t.Fatalf("截断后下一行就是第 6 行：%q", rows[long+1])
+		}
+	})
+}
+
+func TestFileContentBinary(t *testing.T) {
+	f := newFilesModel(t, false)
+	putFile(t, f.root, "blob.bin", make([]byte, 248*1024))
+	m := moveTo(t, refresh(f.m), "blob.bin")
+	_, rows := detailPlain(m)
+	if rows[0] != "" || rows[1] != "   二进制文件，不显示内容 · 248 KB" {
+		t.Fatalf("第 1 行应空、第 2 行应是 3 列空白 + 二进制提示：%q / %q", rows[0], rows[1])
+	}
+	if !allBlank(rows[2:]) {
+		t.Fatalf("二进制文件内容区只有一行：\n%s", strings.Join(rows, "\n"))
+	}
+}
+
+func TestFileContentTruncated(t *testing.T) {
+	f := newFilesModel(t, false)
+	const size = 3565158
+	data := []byte(strings.Repeat(strings.Repeat("a", 79)+"\n", size/80+1))[:size]
+	putFile(t, f.root, "huge.txt", data)
+	m := moveTo(t, refresh(f.m), "huge.txt")
+	m.detailOff = 1 << 30
+	m.clampOffset()
+	_, rows := detailPlain(m)
+	last, prev := rows[len(rows)-1], rows[len(rows)-2]
+	if last != "   文件有 3.4 MB，只显示了前 1 MB" {
+		t.Fatalf("最后一行应是截断提示：%q", last)
+	}
+	if strings.TrimSpace(prev) != "" {
+		t.Fatalf("提示前应空一行：%q", prev)
+	}
+	t.Run("提示黄色", func(t *testing.T) {
+		trueColor(t)
+		_, raws := detailRaw(m)
+		if got := styleAt(t, raws[len(raws)-1], "文件有"); !hasParams(got, colorParams(cYellow)) {
+			t.Fatalf("提示应是黄色，实际 %q", got)
+		}
+	})
+}
+
+func TestFileContentPermissionDenied(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("root 或 Windows 下 chmod 000 不影响读取")
+	}
+	f := newFilesModel(t, false)
+	putFile(t, f.root, "noperm.txt", []byte("secret\n"))
+	p := filepath.Join(f.root, "noperm.txt")
+	if err := os.Chmod(p, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(p, 0o644) })
+	m := moveTo(t, refresh(f.m), "noperm.txt")
+	_, rows := detailPlain(m)
+	if rows[0] != "" || rows[1] != "   ✗ 无法读取：permission denied" {
+		t.Fatalf("第 1 行应空、第 2 行应是 3 列空白 + 读取失败原因：%q / %q", rows[0], rows[1])
+	}
+	if !allBlank(rows[2:]) {
+		t.Fatalf("读取失败时内容区只有一条提示：\n%s", strings.Join(rows, "\n"))
+	}
+	t.Run("红色", func(t *testing.T) {
+		trueColor(t)
+		_, raws := detailRaw(m)
+		if got := styleAt(t, raws[1], "无法读取"); !hasParams(got, colorParams(cRed)) {
+			t.Fatalf("提示应是红色，实际 %q", got)
+		}
+	})
+}
+
+func TestFileContentDeletedWhileViewing(t *testing.T) {
+	f := newFilesModel(t, false)
+	putFile(t, f.root, "gone.txt", []byte("bye\n"))
+	m := moveTo(t, refresh(f.m), "gone.txt")
+	if err := os.Remove(filepath.Join(f.root, "gone.txt")); err != nil {
+		t.Fatal(err)
+	}
+	m = refresh(m)
+	hdr, rows := detailPlain(m)
+	if !strings.Contains(hdr, "gone.txt") {
+		t.Fatalf("标题栏应仍是原文件名：%q", hdr)
+	}
+	if rows[0] != "" || rows[1] != "   文件已不存在" {
+		t.Fatalf("第 1 行应空、第 2 行应是 3 列空白 + 文件已不存在：%q / %q", rows[0], rows[1])
+	}
+	if !allBlank(rows[2:]) {
+		t.Fatalf("文件已不存在时内容区只有一条提示：\n%s", strings.Join(rows, "\n"))
+	}
+	t.Run("之后按键照常", func(t *testing.T) {
+		m := key(key(m, runes("g")), runes("j"))
+		if m.cursor[tabFiles] != 1 {
+			t.Fatalf("按 g、j 后光标应在第 2 行：%d", m.cursor[tabFiles])
+		}
+		m = moveTo(t, m, ".gitignore")
+		if hdr, _ := detailPlain(m); !strings.Contains(hdr, ".gitignore") {
+			t.Fatalf("光标移到别的文件后标题栏应更新：%q", hdr)
+		}
+	})
+}
+
+func TestFileContentRefreshKeepsScroll(t *testing.T) {
+	f := newFilesModel(t, false)
+	putFile(t, f.root, "live.txt", numberedLines("line", 200))
+	m := moveTo(t, refresh(f.m), "live.txt")
+	g := m.geom()
+	m.detailOff = 49
+	t.Run("内容变了滚动位置不变", func(t *testing.T) {
+		data := numberedLines("line", 200)
+		data = []byte(strings.Replace(string(data), "line 50\n", "changed 50\n", 1))
+		putFile(t, f.root, "live.txt", data)
+		m := refresh(m)
+		if m.detailOff != 49 {
+			t.Fatalf("detailOff 应保持 49：%d", m.detailOff)
+		}
+		if _, rows := detailPlain(m); !strings.Contains(rows[0], "changed 50") {
+			t.Fatalf("内容应更新为新的：%q", rows[0])
+		}
+	})
+	t.Run("新内容变短时夹到末尾", func(t *testing.T) {
+		putFile(t, f.root, "live.txt", numberedLines("line", 30))
+		m := refresh(m)
+		if want := 30 - g.detailH; m.detailOff != want {
+			t.Fatalf("detailOff 应夹到 %d：%d", want, m.detailOff)
+		}
+		if _, rows := detailPlain(m); !strings.Contains(rows[len(rows)-1], "line 30") {
+			t.Fatalf("最后一行应是 line 30：%q", rows[len(rows)-1])
+		}
+	})
+}
+
+func TestFileContentScroll(t *testing.T) {
+	cases := []struct {
+		name string
+		act  func(Model) Model
+		want func(off, half int) bool
+	}{
+		{"J 向下", func(m Model) Model { return key(m, runes("J")) }, func(off, half int) bool { return off == half }},
+		{"滚轮向下", func(m Model) Model {
+			g := m.geom()
+			return send(m, tea.MouseMsg{X: g.detailX + 2, Y: g.detailY + 1, Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown})
+		}, func(off, half int) bool { return off > 0 }},
+		{"J J K 回退半屏", func(m Model) Model { return key(key(key(m, runes("J")), runes("J")), runes("K")) }, func(off, half int) bool { return off == half }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m := openOrderGo(t)
+			half := max(1, m.geom().detailH/2)
+			m = c.act(m)
+			if !c.want(m.detailOff, half) {
+				t.Fatalf("detailOff = %d（半屏 %d）", m.detailOff, half)
+			}
+		})
+	}
+}
+
+func TestFileContentSelectCopyWithoutLineNumbers(t *testing.T) {
+	m := openOrderGo(t)
+	g := m.geom()
+	t.Run("从行号栏整行拖选两行", func(t *testing.T) {
+		m, cmd := drag(m, g.detailX, g.detailY, g.detailX+g.detailW-1, g.detailY+1)
+		if cmd == nil {
+			t.Fatal("松开后应触发复制")
+		}
+		if got, want := m.selectedText(), "package order\nimport \"fmt\""; got != want {
+			t.Fatalf("复制内容不应含行号：\n got %q\nwant %q", got, want)
+		}
+	})
+	t.Run("单行内选一部分", func(t *testing.T) {
+		_, rows := detailPlain(m)
+		col := strings.Index(rows[0], "package")
+		if col < 0 {
+			t.Fatalf("第一行没有 package：%q", rows[0])
+		}
+		m, _ := drag(m, g.detailX+col+8, g.detailY, g.detailX+col+12, g.detailY)
+		if got := m.selectedText(); got != "order" {
+			t.Fatalf("应只复制选中的字：%q", got)
+		}
+	})
+}
+
+func TestFileContentCursorOnDirClearsPane(t *testing.T) {
+	check := func(t *testing.T, m Model) {
+		t.Helper()
+		hdr, rows := detailPlain(m)
+		if !strings.Contains(hdr, "选中文件查看内容") || strings.Contains(hdr, "order.go") || !allBlank(rows) {
+			t.Fatalf("光标回到目录行后标题栏应是「选中文件查看内容」且内容区为空：%q\n%s", hdr, strings.Join(rows, "\n"))
+		}
+	}
+	t.Run("按 ← 回到目录行", func(t *testing.T) {
+		m := openOrderGo(t)
+		if hdr, _ := detailPlain(m); !strings.Contains(hdr, "order.go") {
+			t.Fatalf("测试前提：右侧应显示 order.go：%q", hdr)
+		}
+		m = key(m, left())
+		if got := cursorRow(m); !strings.Contains(got, "order/") {
+			t.Fatalf("测试前提：光标应在 order/ 行：%q", got)
+		}
+		check(t, m)
+	})
+	for _, label := range []string{"order/", "internal/"} {
+		t.Run("鼠标单击"+label, func(t *testing.T) {
+			m := clickRow(openOrderGo(t), label, tea.MouseButtonLeft)
+			if got := cursorRow(m); !strings.Contains(got, label) {
+				t.Fatalf("测试前提：光标应在 %s 行：%q", label, got)
+			}
+			check(t, m)
+		})
+	}
+}
+
+func TestFileContentUnchangedRefreshKeepsLines(t *testing.T) {
+	f := newFilesModel(t, false)
+	putFile(t, f.root, "live.txt", numberedLines("line", 50))
+	m := moveTo(t, refresh(f.m), "live.txt")
+	if len(m.detail.lines) == 0 {
+		t.Fatal("测试前提：应已加载内容")
+	}
+	first := &m.detail.lines[0]
+	t.Run("文件没改则不重建", func(t *testing.T) {
+		m2 := refresh(m)
+		if len(m2.detail.lines) != len(m.detail.lines) || &m2.detail.lines[0] != first {
+			t.Fatal("内容没变的刷新应沿用原来的 lines，不应重建")
+		}
+	})
+	t.Run("文件改了则重建并更新", func(t *testing.T) {
+		putFile(t, f.root, "live.txt", []byte(strings.Replace(string(numberedLines("line", 50)), "line 1\n", "changed 1\n", 1)))
+		m2 := refresh(m)
+		if &m2.detail.lines[0] == first {
+			t.Fatal("文件改了之后 lines 应重建")
+		}
+		if _, rows := detailPlain(m2); !strings.Contains(rows[0], "changed 1") {
+			t.Fatalf("内容应更新：%q", rows[0])
+		}
+	})
+}
+
+func TestFileContentTextsTranslated(t *testing.T) {
+	old := i18n.Current()
+	t.Cleanup(func() { i18n.Set(old) })
+	states := []struct{ name, orig string }{
+		{"未选中", "选中文件查看内容"},
+		{"加载中", "加载中"},
+		{"二进制", "二进制文件"},
+		{"超过 1 MB", "只显示了前"},
+		{"已删除", "文件已不存在"},
+		{"无权限", "无法读取"},
+	}
+	build := func(t *testing.T, l i18n.Lang) map[string]string {
+		i18n.Set(l)
+		f := newFilesModel(t, false)
+		putFile(t, f.root, "blob.bin", make([]byte, 2048))
+		putFile(t, f.root, "huge.txt", []byte(strings.Repeat(strings.Repeat("a", 79)+"\n", 1<<20/80+2000)))
+		putFile(t, f.root, "gone.txt", []byte("x\n"))
+		putFile(t, f.root, "live.txt", []byte("x\n"))
+		canDeny := runtime.GOOS != "windows" && os.Geteuid() != 0
+		if canDeny {
+			putFile(t, f.root, "noperm.txt", []byte("x\n"))
+			p := filepath.Join(f.root, "noperm.txt")
+			if err := os.Chmod(p, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(p, 0o644) })
+		}
+		m := refresh(f.m)
+		out := map[string]string{"未选中": paneText(moveTo(t, m, "internal/"))}
+		lazy, _ := moveToLazy(t, m, "live.txt")
+		out["加载中"] = paneText(lazy)
+		out["二进制"] = paneText(moveTo(t, m, "blob.bin"))
+		huge := moveTo(t, m, "huge.txt")
+		huge.detailOff = 1 << 30
+		huge.clampOffset()
+		out["超过 1 MB"] = paneText(huge)
+		if canDeny {
+			out["无权限"] = paneText(moveTo(t, m, "noperm.txt"))
+		}
+		gone := moveTo(t, m, "gone.txt")
+		if err := os.Remove(filepath.Join(f.root, "gone.txt")); err != nil {
+			t.Fatal(err)
+		}
+		out["已删除"] = paneText(refresh(gone))
+		return out
+	}
+	base := build(t, i18n.ZhCN)
+	for _, s := range states {
+		if txt, ok := base[s.name]; ok && !strings.Contains(txt, s.orig) {
+			t.Fatalf("简体中文下「%s」状态应含 %q：\n%s", s.name, s.orig, txt)
+		}
+	}
+	for _, l := range []i18n.Lang{i18n.ZhTW, i18n.En, i18n.Ja, i18n.Ko} {
+		t.Run(string(l), func(t *testing.T) {
+			got := build(t, l)
+			for _, s := range states {
+				txt, ok := got[s.name]
+				if !ok {
+					continue
+				}
+				if strings.Contains(txt, s.orig) {
+					t.Fatalf("%s 下「%s」状态应已翻译，仍含 %q：\n%s", l, s.name, s.orig, txt)
+				}
+			}
+		})
+	}
+}

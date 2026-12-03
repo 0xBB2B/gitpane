@@ -674,6 +674,9 @@ func (m Model) viewDetailHeader(g geom) string {
 	d := m.detail.head
 	if m.detailKey == "" {
 		hint := i18n.T("选中文件查看差异")
+		if m.tab == tabFiles {
+			hint = i18n.T("选中文件查看内容")
+		}
 		if m.tab == tabGraph {
 			hint = i18n.T("选中提交查看详情")
 		}
