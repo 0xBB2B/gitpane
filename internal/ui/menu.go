@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -132,6 +133,15 @@ func (m Model) menuItems(idx int) []menuItem {
 			menuItem{id: "copy", label: i18n.T("复制相对路径"), arg: r.path},
 			menuItem{id: "copy", label: i18n.T("复制绝对路径"), arg: filepath.Join(m.repo.Root, filepath.FromSlash(r.path))})
 
+	case tabFiles:
+		if idx < 0 || idx >= len(m.files.rows) || m.files.rows[idx].kind > fileFile {
+			return nil
+		}
+		p := m.files.rows[idx].path
+		return []menuItem{
+			{id: "copy", label: i18n.T("复制相对路径"), arg: p},
+			{id: "copy", label: i18n.T("复制绝对路径"), arg: filepath.Join(m.repo.Root, filepath.FromSlash(p))}}
+
 	case tabGraph:
 		if idx < 0 || idx >= len(m.graph) || m.graph[idx].Hash == "" {
 			return nil
@@ -210,6 +220,8 @@ func (m Model) rowKey(idx int) string {
 	switch {
 	case m.tab == tabChanges && idx >= 0 && idx < len(m.rows):
 		return m.rows[idx].key()
+	case m.tab == tabFiles && idx >= 0 && idx < len(m.files.rows):
+		return fmt.Sprintf("%d\x00%s", m.files.rows[idx].kind, m.files.rows[idx].path)
 	case m.tab == tabGraph && idx >= 0 && idx < len(m.graph):
 		return m.graph[idx].Full
 	}
@@ -221,10 +233,7 @@ func (m Model) findRow(key string, hint int) int {
 	if m.rowKey(hint) == key {
 		return hint
 	}
-	n := len(m.rows)
-	if m.tab == tabGraph {
-		n = len(m.graph)
-	}
+	n := m.itemCount()
 	for i := 0; i < n; i++ {
 		if m.rowKey(i) == key {
 			return i
@@ -310,7 +319,8 @@ func (m Model) handleMenuKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.menuMove(1)
 		m.menu.armed = -1
 	case "enter", " ":
-		return m, m.runMenu(m.menu.cursor)
+		cmd := m.runMenu(m.menu.cursor)
+		return m, cmd
 	case "ctrl+c":
 		m.closeMenu()
 		return m.handleKey(k)
@@ -325,7 +335,8 @@ func (m Model) handleMenuMouse(ev tea.MouseMsg) (tea.Model, tea.Cmd) {
 	switch ev.Button {
 	case tea.MouseButtonLeft:
 		if i := m.menu.itemAt(ev.X, ev.Y); i >= 0 {
-			return m, m.runMenu(i)
+			cmd := m.runMenu(i)
+			return m, cmd
 		}
 		if !m.menu.inside(ev.X, ev.Y) {
 			m.closeMenu() // 点菜单外面只关菜单，不触发底下的东西

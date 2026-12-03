@@ -51,7 +51,8 @@ func (m Model) handleTagKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "enter":
-		return m, m.doTag(true)
+		cmd := m.doTag(true)
+		return m, cmd
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(k)

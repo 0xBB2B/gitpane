@@ -72,7 +72,7 @@ func (m Model) geom() geom {
 	body := max(2, m.h-4) // 去掉头部、标签、按钮、状态四行
 	if m.isWide() {
 		g.wide = true
-		g.listW = max(30, min(m.w*2/5, 64)) // 变更和图谱默认用同一个比例
+		g.listW = max(30, min(m.w*2/5, 64)) // 三个标签页默认用同一个比例
 		if r := m.split[m.tab].Wide; r > 0 {
 			g.listW = int(math.Round(float64(m.w) * r)) // 用户拖动 / 调整过的比例
 		}
@@ -160,7 +160,7 @@ func (m Model) tabButtons() []button {
 	if n := m.changeCount(); n > 0 {
 		changes = fmt.Sprintf(i18n.T("变更 %d"), n)
 	}
-	return place(1, m.w, []button{{id: "0", label: changes}, {id: "1", label: i18n.T("图谱")}})
+	return place(1, m.w, []button{{id: "0", label: i18n.T("文件")}, {id: "1", label: changes}, {id: "2", label: i18n.T("图谱")}})
 }
 
 func (m Model) bottomButtons() []button {
@@ -190,6 +190,8 @@ func (m Model) bottomButtons() []button {
 	}
 	var bs []button
 	switch m.tab {
+	case tabFiles:
+		bs = []button{{id: "menu", label: "⋯ " + i18n.T("更多")}, {id: "refresh", label: "↻"}}
 	case tabChanges:
 		bs = []button{{id: "commit", label: icons.check + " " + capFirst(i18n.T("提交")), kind: btnPrimary}, {id: "pull", label: pull}, {id: "push", label: push}, {id: "stageAll", label: i18n.T("+ 全部暂存")}, {id: "menu", label: "⋯ " + i18n.T("更多")}}
 		if r, ok := m.currentRow(); ok && r.kind == rowFile && r.sec == secChanges {
@@ -431,7 +433,7 @@ func (m Model) viewTabs() string {
 	}
 	if rest := end - x; rest > 0 {
 		segs = append(segs, sg(" "+strings.Repeat("─", rest-1)+" ", fg(cGuide)))
-		x = end
+		x = end + 1
 	}
 	for _, b := range rb {
 		if b.x0 > x {
@@ -447,7 +449,7 @@ func (m Model) viewTabs() string {
 	return paint(m.w, nil, segs...)
 }
 
-// tabRightButtons 是标签栏右端的按钮：变更页是「全部折叠/展开」，图谱页是分支筛选。
+// tabRightButtons 是标签栏右端的按钮：变更页是工作区和「全部折叠/展开」，文件页是工作区，图谱页是分支筛选。
 func (m Model) tabRightButtons() []button {
 	var bs []button
 	switch m.tab {
@@ -456,6 +458,10 @@ func (m Model) tabRightButtons() []button {
 			bs = append(bs, b)
 		}
 		if b, ok := m.foldButton(); ok {
+			bs = append(bs, b)
+		}
+	case tabFiles:
+		if b, ok := m.worktreeButton(); ok {
 			bs = append(bs, b)
 		}
 	case tabGraph:
@@ -474,8 +480,14 @@ func (m Model) tabRightButtons() []button {
 		bs[i].x1, bs[i].x0 = x, x-w
 		x -= w + 1
 	}
-	if len(bs) > 0 && bs[0].x0 < 28 {
-		return nil // 太窄就不显示
+	if len(bs) > 0 {
+		tabsEnd := 0
+		if tabs := m.tabButtons(); len(tabs) > 0 {
+			tabsEnd = tabs[len(tabs)-1].x1
+		}
+		if bs[0].x0 < 28 || bs[0].x0 < tabsEnd+1 {
+			return nil
+		}
 	}
 	return bs
 }
@@ -536,6 +548,8 @@ func (m Model) viewList(g geom) []string {
 		for i := off; i < off+g.listH && i < m.itemCount(); i++ {
 			sel := i == m.cursor[m.tab]
 			switch m.tab {
+			case tabFiles:
+				out = append(out, renderFileRow(m.files.rows[i], sel, w))
 			case tabChanges:
 				out = append(out, m.renderRow(m.rows[i], sel, w))
 			case tabGraph:
@@ -670,6 +684,9 @@ func (m Model) viewDetailHeader(g geom) string {
 	d := m.detail.head
 	if m.detailKey == "" {
 		hint := i18n.T("选中文件查看差异")
+		if m.tab == tabFiles {
+			hint = i18n.T("选中文件查看内容")
+		}
 		if m.tab == tabGraph {
 			hint = i18n.T("选中提交查看详情")
 		}
@@ -775,6 +792,9 @@ func (m Model) viewStatus() string {
 	}
 	// 只留最基本的几个，其余在 ? 帮助里
 	keys := [][2]string{{i18n.T("空格"), i18n.T("暂存")}, {"c", i18n.T("提交")}, {i18n.T("右键"), i18n.T("更多操作")}}
+	if m.tab == tabFiles {
+		keys = [][2]string{{i18n.T("回车"), i18n.T("展开目录")}, {"w", i18n.T("自动换行")}, {i18n.T("右键"), i18n.T("更多操作")}}
+	}
 	if m.tab == tabGraph {
 		keys = [][2]string{{"b", i18n.T("切换分支")}, {i18n.T("右键"), i18n.T("更多操作")}}
 	}
@@ -814,24 +834,28 @@ func (m Model) viewHelp() string {
 		items []item
 	}{
 		{i18n.T("通用"), []item{
-			{"Tab / 1 2", i18n.T("切换 变更 / 图谱")},
+			{"Tab / 1 2 3", i18n.T("切换 文件 / 变更 / 图谱")},
 			{"j k ↑ ↓", i18n.T("上下移动")},
 			{"g G", i18n.T("到顶 / 到底")},
 			{"J K", i18n.T("详情区翻页（也可以滚轮）")},
 			{"w", i18n.T("详情区长行自动换行 / 截断（会记住）")},
 			{"r", i18n.T("立即刷新（平时每 2 秒自动刷新）")},
+			{"t", i18n.T("切换工作区（git worktree），不会执行 git switch")},
 			{"< >", i18n.T("调整列表和详情的分隔线")},
 			{"=", i18n.T("恢复默认比例")},
 			{"?", i18n.T("打开 / 关闭帮助")},
 		}},
-		{i18n.T("变更"), []item{
-			{i18n.T("空格"), i18n.T("暂存 / 取消暂存当前文件、目录或分组")},
+		{i18n.T("文件"), []item{
 			{i18n.T("回车 / ← →"), i18n.T("折叠 / 展开目录；在文件上按 ← 回到所在目录")},
+			{"m", i18n.T("打开当前行的操作菜单（和右键一样）")},
+		}},
+		{i18n.T("变更"), []item{
+			{i18n.T("回车 / ← →"), i18n.T("折叠 / 展开目录；在文件上按 ← 回到所在目录")},
+			{i18n.T("空格"), i18n.T("暂存 / 取消暂存当前文件、目录或分组")},
 			{"z", i18n.T("全部折叠 / 全部展开")},
 			{"a  u", i18n.T("全部暂存 / 全部取消暂存")},
 			{"c", i18n.T("提交（回车确认，Esc 取消）")},
 			{"x", i18n.T("放弃当前文件的改动（按两次确认）")},
-			{"t", i18n.T("切换工作区（git worktree），查看各自未提交的改动")},
 		}},
 		{i18n.T("图谱与分支"), []item{
 			{"b", i18n.T("切换分支，会执行 git switch（只在图谱页；已在其他工作区检出的分支会直接切到那个工作区）")},
@@ -842,8 +866,8 @@ func (m Model) viewHelp() string {
 			{"m", i18n.T("打开当前行的操作菜单（和右键一样）")},
 		}},
 		{i18n.T("鼠标"), []item{
-			{i18n.T("点文件"), i18n.T("查看 diff；点右侧 + / - 暂存或取消")},
-			{i18n.T("右键文件"), i18n.T("暂存 / 取消暂存、放弃改动、复制路径")},
+			{i18n.T("点文件"), i18n.T("文件页查看内容；变更页查看 diff，点右侧 + / - 暂存或取消")},
+			{i18n.T("右键文件"), i18n.T("文件页：复制路径；变更页：暂存 / 取消暂存、放弃改动、复制路径")},
 			{i18n.T("右键提交"), i18n.T("切换到分支或这个提交、打标签、复制哈希 / 提交信息")},
 			{i18n.T("点「更多」"), i18n.T("和右键一样，打开选中那一行的操作菜单（终端不传右键时用）")},
 			{i18n.T("点目录 / 分组"), i18n.T("折叠；分组右侧按钮批量操作")},
@@ -856,7 +880,7 @@ func (m Model) viewHelp() string {
 			{i18n.T("拖动选中文字"), i18n.T("松开即复制；只选起点所在的那一栏，复制代码时自动去掉行号")},
 			{i18n.T("Shift + 拖动"), i18n.T("用终端自带的选择（iTerm2 按住 Option，macOS 终端按住 Fn）")},
 			{i18n.T("点右上角仓库名"), i18n.T("切换仓库（子仓库模式，也可以按 o）")},
-			{i18n.T("点右上角「工作区 ▾」"), i18n.T("变更页，有多个工作区（git worktree）时切换，不会执行 git switch")},
+			{i18n.T("点右上角「工作区 ▾」"), i18n.T("文件页和变更页，有多个工作区（git worktree）时切换，不会执行 git switch")},
 		}},
 	}
 	quit := i18n.T("Ctrl+C 两次")
@@ -888,4 +912,36 @@ func (m Model) viewHelp() string {
 	}
 	lines = append(lines, paint(m.w, nil, sg(i18n.T("  按任意键或点击返回"), fg(cFaint))))
 	return strings.Join(lines, "\n")
+}
+
+func renderFileRow(r fileRow, sel bool, w int) string {
+	var bg lipgloss.TerminalColor
+	if sel {
+		bg = cSel
+	}
+	guide := sg(" "+r.guide, fg(cGuide))
+	switch r.kind {
+	case fileEmpty:
+		return paint(w, bg, guide, sg(i18n.T("（空）"), fg(cFaint)))
+	case fileErr:
+		return paint(w, bg, guide, sg(icons.cross+" "+r.name, fg(cRed)))
+	}
+	nameSt := fg(cText)
+	if r.kind == fileDir {
+		nameSt = fg(cAccent)
+	}
+	if r.ignored {
+		nameSt = fg(cFaint)
+	}
+	if sel {
+		nameSt = nameSt.Bold(true)
+	}
+	if r.kind == fileDir {
+		arrow := icons.dirClosed
+		if r.open {
+			arrow = icons.dirOpen
+		}
+		return paint(w, bg, guide, sg(arrow+" ", fg(cMuted)), sg(r.name+"/", nameSt))
+	}
+	return paint(w, bg, guide, sg(fileIcon(r.name), fg(cMuted)), sg(r.name, nameSt))
 }

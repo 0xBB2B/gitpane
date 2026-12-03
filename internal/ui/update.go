@@ -25,18 +25,36 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.msg != "" && m.msgLevel != lvErr && time.Since(m.msgAt) > 6*time.Second {
 			m.msg = ""
 		}
-		return m, tea.Batch(m.refreshCmd(), tick())
+		cmd := tea.Batch(m.refreshCmd(), tick())
+		return m, cmd
 
 	case scanMsg:
-		return m, m.applyScan(msg)
+		cmd := m.applyScan(msg)
+		return m, cmd
 
 	case summaryMsg:
-		return m, m.applySummary(msg)
+		cmd := m.applySummary(msg)
+		return m, cmd
 
 	case repoMsg:
 		if msg.repo != nil {
 			m.repo = msg.repo
-			return m, m.refreshCmd()
+			cmd := m.refreshCmd()
+			return m, cmd
+		}
+		return m, nil
+
+	case dirListMsg:
+		if msg.errs[""] != "" && m.worktreeGone() {
+			if cmd := m.leaveGoneWorktree(); cmd != nil {
+				return m, cmd
+			}
+		}
+		locating := m.files.reveal != ""
+		m.applyDirList(msg)
+		if locating || m.filesDetailEmpty() {
+			cmd := m.syncDetail()
+			return m, cmd
 		}
 		return m, nil
 
@@ -61,7 +79,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.statusErr = ""
 		m.stats = msg.stats
 		m.applyStatus(msg.st)
-		return m, m.syncDetail()
+		if m.tab == tabFiles {
+			return m, nil // 文件页的详情只跟用户移动光标走，目录树被动挪动光标时右侧保持原样
+		}
+		cmd := m.syncDetail()
+		return m, cmd
 
 	case copiedMsg:
 		m.applyCopied(msg)
@@ -99,7 +121,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.tab == tabGraph {
 			m.clampCursor()
-			return m, m.syncDetail()
+			cmd := m.syncDetail()
+			return m, cmd
 		}
 		return m, nil
 
@@ -117,7 +140,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			if len(keep) != len(m.graphRefs) {
-				return m, m.setGraphRefs(keep)
+				cmd := m.setGraphRefs(keep)
+				return m, cmd
 			}
 		}
 		if m.picking {
@@ -153,7 +177,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if msg.ok != "" {
 			m.setMsg(lvOK, msg.ok)
 		}
-		return m, m.refreshCmd()
+		cmd := m.refreshCmd()
+		return m, cmd
 
 	case tea.MouseMsg:
 		if m.showHelp {
@@ -315,46 +340,63 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.resetSplit()
 		return m, nil
 	case "tab", "shift+tab":
-		return m, m.switchTab((m.tab + 1) % numTabs)
+		cmd := m.switchTab((m.tab + 1) % numTabs)
+		return m, cmd
 	case "1":
-		return m, m.switchTab(tabChanges)
+		cmd := m.switchTab(tabFiles)
+		return m, cmd
 	case "2":
-		return m, m.switchTab(tabGraph)
+		cmd := m.switchTab(tabChanges)
+		return m, cmd
+	case "3":
+		cmd := m.switchTab(tabGraph)
+		return m, cmd
 	case "b":
 		// 切换分支只在图谱页；变更页右上角是「工作区」切换（git worktree），两者分开避免误操作。
 		// 图谱显示哪些分支只能点右上角的「全部分支 ▾」修改
 		if m.tab != tabGraph {
-			m.setMsg(lvInfo, i18n.T("切换分支请到图谱页（按 2）"))
+			m.setMsg(lvInfo, i18n.T("切换分支请到图谱页（按 3）"))
 			return m, nil
 		}
-		return m, m.openSwitchPicker()
+		cmd := m.openSwitchPicker()
+		return m, cmd
 	case "o":
 		if m.workspace == "" {
 			m.setMsg(lvInfo, i18n.T("启动目录本身就是仓库，没有可切换的子仓库"))
 			return m, nil
 		}
-		return m, m.openRepoPicker()
+		cmd := m.openRepoPicker()
+		return m, cmd
 	case "j", "down":
-		return m, m.moveCursor(cur + 1)
+		cmd := m.moveCursor(cur + 1)
+		return m, cmd
 	case "k", "up":
-		return m, m.moveCursor(cur - 1)
+		cmd := m.moveCursor(cur - 1)
+		return m, cmd
 	case "g", "home":
-		return m, m.moveCursor(0)
+		cmd := m.moveCursor(0)
+		return m, cmd
 	case "G", "end":
-		return m, m.moveCursor(m.itemCount() - 1)
+		cmd := m.moveCursor(m.itemCount() - 1)
+		return m, cmd
 	case "pgdown":
-		return m, m.moveCursor(cur + g.listH)
+		cmd := m.moveCursor(cur + g.listH)
+		return m, cmd
 	case "pgup":
-		return m, m.moveCursor(cur - g.listH)
+		cmd := m.moveCursor(cur - g.listH)
+		return m, cmd
 	case "w":
 		m.toggleWrap()
 		return m, nil
 	case "t":
-		return m, m.openWorktreePicker()
+		cmd := m.openWorktreePicker()
+		return m, cmd
 	case "T":
-		return m, m.beginTag()
+		cmd := m.beginTag()
+		return m, cmd
 	case "m":
-		return m, m.openMenuAtCursor()
+		cmd := m.openMenuAtCursor()
+		return m, cmd
 	case "J", "ctrl+d":
 		m.detailOff += max(1, g.detailH/2)
 		m.clampOffset()
@@ -365,44 +407,70 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "r":
 		m.setMsg(lvInfo, i18n.T("已刷新"))
-		return m, m.refreshCmd()
+		cmd := m.refreshCmd()
+		return m, cmd
 	case "c":
-		return m, m.beginCommit()
+		cmd := m.beginCommit()
+		return m, cmd
 	case "p":
-		return m, m.doAction("pull")
+		cmd := m.doAction("pull")
+		return m, cmd
 	case "P":
-		return m, m.doAction("push")
+		cmd := m.doAction("push")
+		return m, cmd
 	case "f":
-		return m, m.doAction("fetch")
+		cmd := m.doAction("fetch")
+		return m, cmd
 	case "a":
-		return m, m.doAction("stageAll")
+		cmd := m.doAction("stageAll")
+		return m, cmd
 	case "u":
-		return m, m.doAction("unstageAll")
+		cmd := m.doAction("unstageAll")
+		return m, cmd
 	case "x":
-		return m, m.doAction("discard")
+		cmd := m.doAction("discard")
+		return m, cmd
 	case " ":
 		if m.tab == tabChanges {
-			return m, m.toggleStage(cur)
+			cmd := m.toggleStage(cur)
+			return m, cmd
 		}
 	case "h", "left":
-		if m.tab == tabChanges {
-			return m, m.collapseOrParent()
+		switch m.tab {
+		case tabChanges:
+			cmd := m.collapseOrParent()
+			return m, cmd
+		case tabFiles:
+			cmd := m.fileLeft()
+			return m, cmd
 		}
 	case "l", "right":
-		if m.tab == tabChanges {
-			return m, m.expandOrChild()
+		switch m.tab {
+		case tabChanges:
+			cmd := m.expandOrChild()
+			return m, cmd
+		case tabFiles:
+			cmd := m.toggleFileDir(true)
+			return m, cmd
 		}
 	case "z":
-		if m.tab == tabChanges {
+		switch m.tab {
+		case tabChanges:
 			m.toggleAllFolders()
-		} else {
+		case tabGraph:
 			m.toggleAllFiles()
 		}
 		return m, nil
 	case "enter":
-		if m.tab == tabChanges {
+		switch m.tab {
+		case tabChanges:
 			if r, ok := m.currentRow(); ok && r.kind != rowFile {
 				m.toggleCollapse(r)
+			}
+		case tabFiles:
+			if r, ok := m.currentFileRow(); ok {
+				cmd := m.toggleFileDir(!r.open)
+				return m, cmd
 			}
 		}
 	}
@@ -416,7 +484,8 @@ func (m Model) handleCommitKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.input.Blur()
 		return m, nil
 	case "enter":
-		return m, m.doAction("commitConfirm")
+		cmd := m.doAction("commitConfirm")
+		return m, cmd
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(k)
@@ -445,7 +514,8 @@ func (m Model) handleMouse(ev tea.MouseMsg) (tea.Model, tea.Cmd) {
 		if inList {
 			m.offset[m.tab] += d
 			m.clampOffset()
-			return m, m.maybeLoadMore()
+			cmd := m.maybeLoadMore()
+			return m, cmd
 		}
 		m.detailOff += d
 		m.clampOffset()
@@ -473,21 +543,25 @@ func (m Model) handleMouse(ev tea.MouseMsg) (tea.Model, tea.Cmd) {
 	case ev.Y == g.headerY:
 		// 头部只有子仓库模式下右侧的仓库名能点（打开仓库面板），其余都只是信息
 		if b, ok := m.headerRepoButton(); ok && b.hit(ev.X) {
-			return m, m.openRepoPicker()
+			cmd := m.openRepoPicker()
+			return m, cmd
 		}
 		return m, nil
 
 	case m.repo == nil:
 		if ev.Y == g.listY+2 {
 			if m.workspace != "" && len(m.repos) > 0 {
-				return m, m.openRepoPicker()
+				cmd := m.openRepoPicker()
+				return m, cmd
 			}
-			return m, m.doAction("init")
+			cmd := m.doAction("init")
+			return m, cmd
 		}
 		if ev.Y == g.buttonsY {
 			for _, b := range m.bottomButtons() {
 				if b.hit(ev.X) {
-					return m, m.doAction(b.id)
+					cmd := m.doAction(b.id)
+					return m, cmd
 				}
 			}
 		}
@@ -496,12 +570,14 @@ func (m Model) handleMouse(ev tea.MouseMsg) (tea.Model, tea.Cmd) {
 	case ev.Y == g.tabsY:
 		for _, b := range m.tabRightButtons() {
 			if b.hit(ev.X) {
-				return m, m.doAction(b.id)
+				cmd := m.doAction(b.id)
+				return m, cmd
 			}
 		}
 		for _, b := range m.tabButtons() {
 			if b.hit(ev.X) {
-				return m, m.switchTab(tab(b.id[0] - '0'))
+				cmd := m.switchTab(tab(b.id[0] - '0'))
+				return m, cmd
 			}
 		}
 
@@ -510,7 +586,8 @@ func (m Model) handleMouse(ev tea.MouseMsg) (tea.Model, tea.Cmd) {
 		if idx >= m.itemCount() {
 			return m, nil
 		}
-		return m, m.clickRow(idx, ev.X-g.listX)
+		cmd := m.clickRow(idx, ev.X-g.listX)
+		return m, cmd
 
 	case inDetail:
 		if ev.Y == g.detailHdrY {
@@ -531,7 +608,8 @@ func (m Model) handleMouse(ev tea.MouseMsg) (tea.Model, tea.Cmd) {
 	case ev.Y == g.buttonsY:
 		for _, b := range m.bottomButtons() {
 			if b.hit(ev.X) {
-				return m, m.doAction(b.id)
+				cmd := m.doAction(b.id)
+				return m, cmd
 			}
 		}
 	}
@@ -539,9 +617,6 @@ func (m Model) handleMouse(ev tea.MouseMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) clickRow(idx, x int) tea.Cmd {
-	double := idx == m.lastClickRow && time.Since(m.lastClickAt) < 400*time.Millisecond
-	m.lastClickRow, m.lastClickAt = idx, time.Now()
-
 	switch m.tab {
 	case tabChanges:
 		r := m.rows[idx]
@@ -556,8 +631,14 @@ func (m *Model) clickRow(idx, x int) tea.Cmd {
 			return nil
 		}
 		return m.moveCursor(idx)
+	case tabFiles:
+		m.cursor[tabFiles] = idx
+		if m.files.rows[idx].kind == fileDir {
+			toggle := m.toggleFileDir(!m.files.rows[idx].open)
+			return tea.Batch(toggle, m.syncDetail())
+		}
+		return m.moveCursor(idx)
 	default:
-		_ = double
 		return m.moveCursor(idx)
 	}
 }

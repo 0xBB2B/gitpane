@@ -22,7 +22,8 @@ const refreshEvery = 2 * time.Second
 type tab int
 
 const (
-	tabChanges tab = iota
+	tabFiles tab = iota
+	tabChanges
 	tabGraph
 	numTabs
 )
@@ -74,6 +75,8 @@ type Model struct {
 	repoFilter    string
 	repoFiltering bool
 
+	files fileTree
+
 	status    *gitx.Status
 	statusErr string
 	stats     [3]map[string]gitx.Stat // 按分组的每文件增删行数
@@ -107,8 +110,8 @@ type Model struct {
 	fileFold map[string]bool
 
 	// 每个标签页各自的光标与滚动位置
-	cursor [3]int
-	offset [3]int
+	cursor [numTabs]int
+	offset [numTabs]int
 
 	detail    detailView
 	detailKey string
@@ -139,9 +142,7 @@ type Model struct {
 
 	sel selState // 鼠标拖动选中的文字
 
-	lastClickRow int
-	lastClickAt  time.Time
-	quitArmedAt  time.Time
+	quitArmedAt time.Time
 }
 
 // New 创建界面。dir 可以是仓库内任意目录。
@@ -159,7 +160,7 @@ func New(dir string, opts Options) Model {
 	sp.Style = fg(cAccent)
 
 	m := Model{dir: dir, opts: opts, collapsed: map[string]bool{}, fileFold: map[string]bool{}, vcache: &rowsCache{},
-		graphLimit: graphPage, input: ti, spin: sp, lastClickRow: -1}
+		graphLimit: graphPage, input: ti, spin: sp}
 	var dp detailPrefs
 	m.split, dp = loadLayout()
 	m.wrap = dp.wrapOn()
@@ -167,10 +168,12 @@ func New(dir string, opts Options) Model {
 	if m.repo == nil && opts.Depth > 0 {
 		m.workspace, m.scanning = dir, true
 	}
+	m.files.inflight = m.repo != nil // 默认在文件页，Init 会发出首轮目录读取
 	return m
 }
 
 func (m Model) Init() tea.Cmd {
+	m.files.inflight = false // New 已预先标记首轮读取在途，这里要真正发出它
 	cmds := []tea.Cmd{m.refreshCmd(), tick()}
 	if m.scanning {
 		cmds = append(cmds, scanCmd(m.workspace, m.opts.Depth))
@@ -224,7 +227,7 @@ func tick() tea.Cmd {
 }
 
 // refreshCmd 刷新当前标签页需要的数据。
-func (m Model) refreshCmd() tea.Cmd {
+func (m *Model) refreshCmd() tea.Cmd {
 	if m.repo == nil {
 		dir := m.dir
 		return func() tea.Msg {
@@ -253,6 +256,10 @@ func (m Model) refreshCmd() tea.Cmd {
 		}
 		return statusMsg{wts: wts, st: st, stats: stats}
 	}}
+	if m.tab == tabFiles && !m.files.inflight {
+		m.files.inflight = true
+		cmds = append(cmds, dirRefreshCmd(repo, m.fileReqs()))
+	}
 	if m.tab == tabGraph {
 		limit, refs := m.graphLimit, append([]string(nil), m.graphRefs...)
 		cmds = append(cmds, func() tea.Msg {
@@ -339,13 +346,40 @@ func (m Model) detailTarget() (string, func() detailView) {
 			v.files = indexFiles(v.lines)
 			return v
 		}
+	case tabFiles:
+		r, ok := m.currentFileRow()
+		if !ok || r.kind != fileFile {
+			return "", nil
+		}
+		key := "p\x00" + repo.Root + "\x00" + r.path
+		prev := m.detail
+		return key, func() detailView {
+			fc, err := repo.ReadFile(r.path)
+			return fileDetail(key, r.path, fc, err, prev)
+		}
 	}
 	return "", nil
 }
 
+// pinnedFileTarget 在光标被动移开后，仍按右侧固定显示的文件路径重读，让它被删或改动时能刷新。
+func (m Model) pinnedFileTarget() (string, func() detailView) {
+	root, rel, ok := strings.Cut(strings.TrimPrefix(m.detailKey, "p\x00"), "\x00")
+	if m.repo == nil || !strings.HasPrefix(m.detailKey, "p\x00") || !ok || root != m.repo.Root {
+		return "", nil
+	}
+	repo, key, prev := m.repo, m.detailKey, m.detail
+	return key, func() detailView {
+		fc, err := repo.ReadFile(rel)
+		return fileDetail(key, rel, fc, err, prev)
+	}
+}
+
 func (m Model) detailCmd() tea.Cmd {
-	_, load := m.detailTarget()
-	if load == nil {
+	key, load := m.detailTarget()
+	if m.tab == tabFiles && (load == nil || key != m.detailKey) {
+		key, load = m.pinnedFileTarget()
+	}
+	if load == nil || key != m.detailKey {
 		return nil
 	}
 	return func() tea.Msg { return detailMsg{view: load()} }
@@ -354,10 +388,15 @@ func (m Model) detailCmd() tea.Cmd {
 // ---------------------------------------------------------------- 工具
 
 func (m Model) itemCount() int {
-	if m.tab == tabGraph {
+	switch m.tab {
+	case tabGraph:
 		return len(m.graph)
+	case tabChanges:
+		return len(m.rows)
+	case tabFiles:
+		return len(m.files.rows)
 	}
-	return len(m.rows)
+	return 0
 }
 
 func (m Model) currentRow() (row, bool) {

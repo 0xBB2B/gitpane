@@ -125,7 +125,8 @@ func (m *Model) switchRepo(i int) tea.Cmd {
 	m.status, m.statusErr, m.rows = nil, "", nil
 	m.stats = [3]map[string]gitx.Stat{}
 	m.graph, m.graphLimit, m.graphRefs, m.branches = nil, graphPage, nil, nil
-	m.cursor, m.offset = [3]int{}, [3]int{}
+	m.cursor, m.offset = [numTabs]int{}, [numTabs]int{}
+	m.files = fileTree{}
 	m.detail, m.detailKey, m.detailOff = detailView{}, "", 0
 	m.collapsed, m.fileFold = map[string]bool{}, map[string]bool{}
 	m.committing, m.picking, m.confirmKey = false, false, ""
@@ -212,7 +213,8 @@ func (m Model) handleRepoKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.repoFiltering, m.repoFilter = false, ""
 		case tea.KeyEnter:
 			m.repoFiltering = false
-			return m, m.openSelectedRepo()
+			cmd := m.openSelectedRepo()
+			return m, cmd
 		case tea.KeyBackspace:
 			if r := []rune(m.repoFilter); len(r) > 0 {
 				m.repoFilter = string(r[:len(r)-1])
@@ -259,9 +261,11 @@ func (m Model) handleRepoKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "/":
 		m.repoFiltering = true
 	case "r":
-		return m, m.rescan()
+		cmd := m.rescan()
+		return m, cmd
 	case "enter", " ", "l", "right":
-		return m, m.openSelectedRepo()
+		cmd := m.openSelectedRepo()
+		return m, cmd
 	}
 	m.repoClamp()
 	return m, nil
@@ -284,9 +288,11 @@ func (m Model) handleRepoMouse(ev tea.MouseMsg) (tea.Model, tea.Cmd) {
 			if b.hit(ev.X) {
 				switch b.id {
 				case "repoOpen":
-					return m, m.openSelectedRepo()
+					cmd := m.openSelectedRepo()
+					return m, cmd
 				case "repoRescan":
-					return m, m.rescan()
+					cmd := m.rescan()
+					return m, cmd
 				case "repoBack":
 					m.closeRepoPicker()
 				}
@@ -300,7 +306,8 @@ func (m Model) handleRepoMouse(ev tea.MouseMsg) (tea.Model, tea.Cmd) {
 	}
 	// 单击直接打开（像菜单一样）
 	m.repoCursor = i
-	return m, m.openSelectedRepo()
+	cmd := m.openSelectedRepo()
+	return m, cmd
 }
 
 // ---------------------------------------------------------------- 渲染

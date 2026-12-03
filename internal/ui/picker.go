@@ -231,10 +231,12 @@ func (m Model) handlePickKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.pickClamp()
 	case " ", "x":
 		if m.pickCursor < len(rows) && rows[m.pickCursor].header == "" {
-			return m, m.togglePick(m.branches[rows[m.pickCursor].bi].Name)
+			cmd := m.togglePick(m.branches[rows[m.pickCursor].bi].Name)
+			return m, cmd
 		}
 	case "a":
-		return m, m.setGraphRefs(nil)
+		cmd := m.setGraphRefs(nil)
+		return m, cmd
 	}
 	return m, nil
 }
@@ -248,7 +250,8 @@ func (m Model) handleSwitchPickKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case tea.KeyEnter:
 			m.pickFiltering = false
 			m.pickFirstBranch()
-			return m, m.pickSwitch()
+			cmd := m.pickSwitch()
+			return m, cmd
 		case tea.KeyBackspace:
 			if r := []rune(m.pickFilter); len(r) > 0 {
 				m.pickFilter = string(r[:len(r)-1])
@@ -290,7 +293,8 @@ func (m Model) handleSwitchPickKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.pickCursor = len(rows) - 1
 		m.pickClamp()
 	case "enter", " ", "s", "l":
-		return m, m.pickSwitch()
+		cmd := m.pickSwitch()
+		return m, cmd
 	}
 	return m, nil
 }
@@ -327,9 +331,11 @@ func (m Model) handlePickMouse(ev tea.MouseMsg) (tea.Model, tea.Cmd) {
 				case "pickDone", "pickBack":
 					m.picking = false
 				case "pickAll":
-					return m, m.setGraphRefs(nil)
+					cmd := m.setGraphRefs(nil)
+					return m, cmd
 				case "pickSwitch":
-					return m, m.pickSwitch()
+					cmd := m.pickSwitch()
+					return m, cmd
 				}
 			}
 		}
@@ -345,11 +351,13 @@ func (m Model) handlePickMouse(ev tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if m.pickSwitchMode { // 切换模式：单击就切换
 		m.pickCursor = i
 		m.pickClamp()
-		return m, m.pickSwitch()
+		cmd := m.pickSwitch()
+		return m, cmd
 	}
 	m.pickCursor = i
 	m.pickClamp()
-	return m, m.togglePick(m.branches[rows[i].bi].Name)
+	cmd := m.togglePick(m.branches[rows[i].bi].Name)
+	return m, cmd
 }
 
 func (m Model) pickButtons() []button {
