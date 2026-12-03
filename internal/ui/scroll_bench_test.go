@@ -12,7 +12,7 @@ import (
 
 // 大 diff（5000 行，三分之一是超长行）。
 func bigDetailModel(t testing.TB, lines int, wrap bool) Model {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateConfig(t)
 	m := New(t.TempDir(), Options{})
 	m.w, m.h = 160, 45
 	m.wrap = wrap

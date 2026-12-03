@@ -36,7 +36,7 @@ func TestSwitchWorktree(t *testing.T) {
 	feat := filepath.Join(base, "app-feat")
 	git(main, "worktree", "add", "-q", "-b", "feat", feat)
 
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateConfig(t)
 	m := New(main, Options{})
 	m.w, m.h = 120, 30
 	m.tab = tabChanges
@@ -95,8 +95,7 @@ func newWTFilesFixture(t *testing.T, single bool) wtFilesFixture {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("没有 git")
 	}
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
+	isolateConfig(t)
 	t.Setenv("SSH_TTY", "test")
 	base := t.TempDir()
 	main := filepath.Join(base, "app")
