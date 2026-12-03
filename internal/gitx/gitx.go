@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -39,9 +40,23 @@ func Init(dir string) error {
 	return err
 }
 
+// runError 保留原始错误供 errors.As 取退出码，Error() 只给 git 的提示文字。
+type runError struct {
+	msg string
+	err error
+}
+
+func (e *runError) Error() string { return e.msg }
+func (e *runError) Unwrap() error { return e.err }
+
 func run(ctx context.Context, dir string, args ...string) (string, error) {
+	return runStdin(ctx, dir, nil, args...)
+}
+
+func runStdin(ctx context.Context, dir string, stdin io.Reader, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	cmd.Stdin = stdin
 	cmd.Env = append(os.Environ(),
 		"GIT_TERMINAL_PROMPT=0", // 需要输密码时直接失败，而不是卡住面板
 		"GIT_OPTIONAL_LOCKS=0",
@@ -59,7 +74,7 @@ func run(ctx context.Context, dir string, args ...string) (string, error) {
 		if msg == "" {
 			msg = err.Error()
 		}
-		return stdout.String(), errors.New(msg)
+		return stdout.String(), &runError{msg: msg, err: err}
 	}
 	return stdout.String(), nil
 }
@@ -278,7 +293,7 @@ func (r *Repo) NumStat() (unstaged, staged map[string]Stat) {
 // UntrackedLines 统计未跟踪文本文件的行数（太大的文件跳过）。
 func (r *Repo) UntrackedLines(path string) int {
 	fi, err := os.Stat(r.Root + "/" + path)
-	if err != nil || fi.Size() > 1<<20 || fi.IsDir() {
+	if err != nil || fi.Size() > 1<<20 || !fi.Mode().IsRegular() {
 		return -1
 	}
 	b, err := os.ReadFile(r.Root + "/" + path)
