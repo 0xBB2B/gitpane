@@ -449,7 +449,7 @@ func (m Model) viewTabs() string {
 	return paint(m.w, nil, segs...)
 }
 
-// tabRightButtons 是标签栏右端的按钮：变更页是「全部折叠/展开」，图谱页是分支筛选。
+// tabRightButtons 是标签栏右端的按钮：变更页是工作区和「全部折叠/展开」，文件页是工作区，图谱页是分支筛选。
 func (m Model) tabRightButtons() []button {
 	var bs []button
 	switch m.tab {
@@ -458,6 +458,10 @@ func (m Model) tabRightButtons() []button {
 			bs = append(bs, b)
 		}
 		if b, ok := m.foldButton(); ok {
+			bs = append(bs, b)
+		}
+	case tabFiles:
+		if b, ok := m.worktreeButton(); ok {
 			bs = append(bs, b)
 		}
 	case tabGraph:

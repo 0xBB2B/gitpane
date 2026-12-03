@@ -72,9 +72,9 @@ func (m Model) currentWorktree() int {
 	return -1
 }
 
-// worktreeButton 是变更页标签栏右侧的「工作树：xxx ▾」，只有多个工作树时才显示。
+// worktreeButton 是变更页和文件页标签栏右侧的「工作区：xxx ▾」，只有多个工作树时才显示。
 func (m Model) worktreeButton() (button, bool) {
-	if m.tab != tabChanges || len(m.worktrees) < 2 {
+	if (m.tab != tabChanges && m.tab != tabFiles) || len(m.worktrees) < 2 {
 		return button{}, false
 	}
 	// 工作区按目录名显示，不用分支名：切换分支（git switch）时它不会跟着变，只有换了目录才变
@@ -114,11 +114,19 @@ func (m *Model) openWorktree(w gitx.Worktree, msg string) tea.Cmd {
 		m.setMsg(lvErr, i18n.Tf("上一个操作还在进行：%s", m.busy))
 		return nil
 	}
+	fromFiles, rel := m.tab == tabFiles, ""
+	if parts := strings.SplitN(m.detailKey, "\x00", 3); fromFiles && len(parts) == 3 && parts[0] == "p" {
+		rel = parts[2]
+	}
 	if err := m.enterWorktree(w.Path); err != nil {
 		m.setMsg(lvErr, gitx.Describe(err))
 		return nil
 	}
-	m.tab = tabChanges // 切工作区就是为了看它的改动
+	if fromFiles {
+		m.reopenFile(rel)
+	} else {
+		m.tab = tabChanges // 切工作区就是为了看它的改动
+	}
 	m.setMsg(lvOK, msg)
 	return m.refreshCmd()
 }
@@ -134,6 +142,8 @@ func (m *Model) enterWorktree(path string) error {
 	m.status, m.statusErr, m.rows = nil, "", nil
 	m.stats = [3]map[string]gitx.Stat{}
 	m.cursor[tabChanges], m.offset[tabChanges] = 0, 0
+	m.files = fileTree{} // 同时复位 inflight，否则旧工作区没回来的读取会让文件页一直不刷新
+	m.cursor[tabFiles], m.offset[tabFiles] = 0, 0
 	m.detail, m.detailKey, m.detailOff = detailView{}, "", 0
 	m.collapsed = map[string]bool{}
 	m.committing, m.confirmKey = false, ""

@@ -43,7 +43,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case dirListMsg:
+		if msg.errs[""] != "" && m.worktreeGone() {
+			if cmd := m.leaveGoneWorktree(); cmd != nil {
+				return m, cmd
+			}
+		}
+		locating := m.files.reveal != ""
 		m.applyDirList(msg)
+		if locating {
+			return m, m.syncDetail()
+		}
 		return m, nil
 
 	case statusMsg:

@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,6 +44,7 @@ type fileTree struct {
 	errs     map[string]string
 	expanded map[string]bool
 	rows     []fileRow
+	reveal   string // 目录读完后要把光标落到的文件路径
 }
 
 type dirReq struct {
@@ -183,6 +186,31 @@ func (m *Model) applyDirList(msg dirListMsg) {
 		}
 	}
 	m.setFileRows(buildFileRows(*t))
+	if t.reveal != "" {
+		for i, r := range t.rows {
+			if r.kind == fileFile && r.path == t.reveal {
+				m.cursor[tabFiles] = i
+				m.ensureVisible()
+				break
+			}
+		}
+		t.reveal = ""
+	}
+}
+
+// reopenFile 在新工作区里展开到 rel 并等目录读完后定位；rel 在新工作区不是普通文件时保持全部折叠。
+func (m *Model) reopenFile(rel string) {
+	if rel == "" {
+		return
+	}
+	if fi, err := os.Stat(filepath.Join(m.repo.Root, filepath.FromSlash(rel))); err != nil || !fi.Mode().IsRegular() {
+		return
+	}
+	m.files.expanded = map[string]bool{}
+	for d := dirOf(rel); d != ""; d = dirOf(d) {
+		m.files.expanded[d] = true
+	}
+	m.files.reveal = rel
 }
 
 // setFileRows 换上新的行，光标按路径跟回原来那一行；那一行没了就落到所在目录，再没有就到第一行。
