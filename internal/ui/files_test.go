@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -23,54 +22,26 @@ import (
 	"github.com/0xBB2B/gitpane/internal/i18n"
 )
 
-// tea.Tick 返回的闭包共用同一个代码地址，据此跳过定时器命令，免得每次都等满超时。
+// tea.Tick 返回的闭包共用同一个代码地址，据此跳过定时器命令：它要过一个刷新周期才返回，测试不需要它的结果。
 var tickCmdPtr = reflect.ValueOf(tick()).Pointer()
 
-// 语法高亮一定会返回，但慢机器上可能超过 2 秒，所以不受其他命令共用的 2 秒截止限制。
-var highlightCmdPtr = reflect.ValueOf(highlightCmd("", "", "", new(atomic.Uint64), 0)).Pointer()
-
 func runCmds(cmds []tea.Cmd) []tea.Msg {
-	type result struct {
-		msg tea.Msg
-		hl  bool
-	}
-	ch := make(chan result, len(cmds))
-	pendingOther, pendingHL := 0, 0
+	ch := make(chan tea.Msg, len(cmds))
+	n := 0
 	for _, c := range cmds {
-		ptr := reflect.ValueOf(c).Pointer()
-		if c == nil || ptr == tickCmdPtr {
+		if c == nil || reflect.ValueOf(c).Pointer() == tickCmdPtr {
 			continue
 		}
-		hl := ptr == highlightCmdPtr
-		if hl {
-			pendingHL++
-		} else {
-			pendingOther++
-		}
-		go func(c tea.Cmd) { ch <- result{c(), hl} }(c)
+		n++
+		go func(c tea.Cmd) { ch <- c() }(c)
 	}
 	var out []tea.Msg
-	soft := time.After(2 * time.Second)
-	hard := time.After(60 * time.Second)
-	otherDone := false
-	for pendingHL > 0 || (!otherDone && pendingOther > 0) {
-		var softCh <-chan time.Time
-		if !otherDone {
-			softCh = soft
-		}
+	deadline := time.After(60 * time.Second)
+	for ; n > 0; n-- {
 		select {
-		case r := <-ch:
-			switch {
-			case r.hl:
-				pendingHL--
-				out = append(out, r.msg)
-			case !otherDone:
-				pendingOther--
-				out = append(out, r.msg)
-			}
-		case <-softCh:
-			otherDone = true
-		case <-hard:
+		case msg := <-ch:
+			out = append(out, msg)
+		case <-deadline:
 			return out
 		}
 	}
