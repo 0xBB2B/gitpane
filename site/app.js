@@ -220,7 +220,8 @@
   function go(next, keepFocus) {
     if (next === "back") next = from;
     if (!data || !data.screens[next]) return;
-    if (next === "switch" && screen !== "switch") from = screen;
+    if (next === screen) return;
+    if (next === "switch") from = screen;
     screen = next;
     term.classList.remove("intro");
     draw();
