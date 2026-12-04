@@ -115,9 +115,10 @@ def width(ch):
 
 def parse(text):
     grid = []
+    st = St()
     for line in text.split("\n")[:ROWS]:
         row = [(" ", St()) for _ in range(COLS)]
-        st, x, i = St(), 0, 0
+        x, i = 0, 0
         while i < len(line) and x < COLS:
             m = SGR.match(line, i)
             if m:
