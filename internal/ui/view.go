@@ -160,7 +160,7 @@ func (m Model) tabButtons() []button {
 	if n := m.changeCount(); n > 0 {
 		changes = fmt.Sprintf(i18n.T("变更 %d"), n)
 	}
-	return place(1, m.w, []button{{id: "0", label: i18n.T("文件")}, {id: "1", label: changes}, {id: "2", label: i18n.T("图谱")}})
+	return place(1, m.w, []button{{id: "0", label: i18n.T("图谱")}, {id: "1", label: changes}, {id: "2", label: i18n.T("文件")}})
 }
 
 func (m Model) bottomButtons() []button {
@@ -834,13 +834,14 @@ func (m Model) viewHelp() string {
 		items []item
 	}{
 		{i18n.T("通用"), []item{
-			{"Tab / 1 2 3", i18n.T("切换 文件 / 变更 / 图谱")},
+			{"Tab / 1 2 3", i18n.T("切换 图谱 / 变更 / 文件")},
 			{"j k ↑ ↓", i18n.T("上下移动")},
 			{"g G", i18n.T("到顶 / 到底")},
 			{"J K", i18n.T("详情区翻页（也可以滚轮）")},
 			{"w", i18n.T("详情区长行自动换行 / 截断（会记住）")},
 			{"r", i18n.T("立即刷新（平时每 2 秒自动刷新）")},
 			{"t", i18n.T("切换工作区（git worktree），不会执行 git switch")},
+			{"o", i18n.T("切换子目录里的仓库（启动目录不是仓库时）")},
 			{"< >", i18n.T("调整列表和详情的分隔线")},
 			{"=", i18n.T("恢复默认比例")},
 			{"?", i18n.T("打开 / 关闭帮助")},
@@ -859,7 +860,6 @@ func (m Model) viewHelp() string {
 		}},
 		{i18n.T("图谱与分支"), []item{
 			{"b", i18n.T("切换分支，会执行 git switch（只在图谱页；已在其他工作区检出的分支会直接切到那个工作区）")},
-			{"o", i18n.T("切换子目录里的仓库（启动目录不是仓库时）")},
 			{"z", i18n.T("提交详情里全部展开 / 折叠文件")},
 			{"p  P  f", "pull / push / fetch"},
 			{"T", i18n.T("给选中的提交打标签：回车创建并推送（推送分支时也会带上新标签）")},
@@ -894,9 +894,13 @@ func (m Model) viewHelp() string {
 	lines = append(lines, paint(m.w, cBar, sg(" gitpane ", lipgloss.NewStyle().Background(cAccent).Foreground(cOnPill).Bold(true)), sg(i18n.T("  快捷键与鼠标操作"), fg(cMuted))), "")
 	for _, s := range sections {
 		lines = append(lines, paint(m.w, nil, sg("  "+s.title, fg(cYellow).Bold(true))))
+		col := 16
+		for _, it := range s.items {
+			col = max(col, lipgloss.Width(" "+it.k+" ")+1)
+		}
 		for _, it := range s.items {
 			k := " " + it.k + " "
-			pad := strings.Repeat(" ", max(1, 16-lipgloss.Width(k)))
+			pad := strings.Repeat(" ", col-lipgloss.Width(k))
 			lines = append(lines, paint(m.w, nil, sg("    ", lipgloss.NewStyle()), sg(k, kbd), sg(pad+it.v, fg(cSub))))
 		}
 		lines = append(lines, "")

@@ -140,3 +140,21 @@ func fileIcon(name string) string {
 	}
 	return " "
 }
+
+func synColor(role synRole) ac {
+	switch role {
+	case synKeyword:
+		return ac{Dark: "#e06c75", Light: "#a626a4"}
+	case synString:
+		return ac{Dark: "#e5c07b", Light: "#50a14f"}
+	case synComment:
+		return cMuted
+	case synNumber:
+		return ac{Dark: "#c678dd", Light: "#986801"}
+	case synType:
+		return cCyan
+	case synFunc:
+		return ac{Dark: "#98c379", Light: "#4078f2"}
+	}
+	return cText
+}

@@ -15,7 +15,7 @@ import (
 )
 
 // 详情区的一行。解析一次，按需渲染可见部分。
-type dkind int
+type dkind uint8
 
 const (
 	dCtx dkind = iota
@@ -44,10 +44,11 @@ type dline struct {
 	text      string
 	path      string
 	add, del  int
-	file      int  // 所属文件标题行的下标；-1 表示不属于任何文件（提交信息等）
-	collapsed bool // 仅 dFile：该文件是否折叠（渲染时由 visibleDetail 填）
-	cont      bool // 自动换行折出来的后续行：不画行号、符号和图标
-	src       int  // 自动换行时，这一屏幕行属于 foldedDetail 里的第几行
+	file      int       // 所属文件标题行的下标；-1 表示不属于任何文件（提交信息等）
+	collapsed bool      // 仅 dFile：该文件是否折叠（渲染时由 visibleDetail 填）
+	cont      bool      // 自动换行折出来的后续行：不画行号、符号和图标
+	src       int       // 自动换行时，这一屏幕行属于 foldedDetail 里的第几行
+	syn       *[]synSeg // 仅 dFileText：语法片段；nil 表示按纯文本显示
 }
 
 // detailView 是详情区的内容：标题栏 + 若干行。
@@ -256,7 +257,7 @@ func isBidi(r rune) bool {
 func paint(w int, bg lipgloss.TerminalColor, segs ...seg) string {
 	var b strings.Builder
 	used := 0
-	for _, sgm := range segs {
+	for i, sgm := range segs {
 		if used >= w {
 			break
 		}
@@ -269,8 +270,9 @@ func paint(w int, bg lipgloss.TerminalColor, segs ...seg) string {
 		}
 		txt := sgm.s
 		sw := textWidth(txt)
-		if used+sw > w {
-			txt = ansi.Truncate(txt, w-used, "…")
+		if used+sw > w || (used+sw == w && hasText(segs[i+1:])) {
+			t := ansi.Truncate(txt, w-used-1, "")
+			txt = t + strings.Repeat(" ", w-used-1-textWidth(t)) + "…"
 			sw = textWidth(txt)
 		}
 		writeStyled(&b, st, txt)
@@ -284,6 +286,15 @@ func paint(w int, bg lipgloss.TerminalColor, segs ...seg) string {
 		writeStyled(&b, pad, strings.Repeat(" ", w-used))
 	}
 	return b.String()
+}
+
+func hasText(segs []seg) bool {
+	for _, s := range segs {
+		if strings.TrimSpace(s.s) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // rightAlign 生成左右两组片段之间的空白，使右组贴右边。
@@ -474,7 +485,25 @@ func renderDLine(l dline, w, digits int) string {
 	case dText:
 		return paint(w, nil, sg(" "+l.text, fg(cMuted)))
 	case dFileText:
-		return paint(w, nil, sg(" "+num(l.new, digits)+"  ", gut), sg(expandTabs(l.text), fg(cText)))
+		segs := []seg{sg(" "+num(l.new, digits)+"  ", gut)}
+		if l.syn == nil {
+			segs = append(segs, sg(expandTabs(l.text), fg(cText)))
+		} else {
+			used := textWidth(segs[0].s)
+			for _, s := range *l.syn {
+				if used >= w {
+					if strings.TrimSpace(s.text) == "" {
+						continue
+					}
+					segs = append(segs, seg{s: "…"})
+					break
+				}
+				sgm := sg(expandTabs(s.text), fg(synColor(s.role)))
+				segs = append(segs, sgm)
+				used += textWidth(sgm.s)
+			}
+		}
+		return paint(w, nil, segs...)
 	case dNote:
 		return paint(w, nil, sg("   "+l.text, fg(cMuted)))
 	case dNoteWarn:

@@ -4,7 +4,7 @@
 
 每种语言输出 screens/<lang>.json：
   {"cols":128, "rows":30,
-   "screens": {"changes": [行HTML,...], "graph": [...], "picker": [...], "graphf": [...]},
+   "screens": {"files": [行HTML,...], "changes": [...], "graph": [...], "switch": [...], "picker": [...], "graphf": [...]},
    "hot": {"changes": [{"r":行,"c":起始列,"w":宽,"to":目标}, ...], ...}}
 
 框线（│─╭…）、提交圆点（● ○ ◉）、半格方块（▌）输出成带 class 的空 span，由 CSS 画，
@@ -18,18 +18,16 @@ import sys
 import unicodedata
 
 COLS, ROWS = 128, 30
-SRC, OUT = sys.argv[1], sys.argv[2]
-SUFFIX = sys.argv[3] if len(sys.argv) > 3 else ""
 LANGS = ["zh-CN", "zh-TW", "en", "ja", "ko"]
-SCREENS = ["changes", "graph", "switch", "picker", "graphf"]
+SCREENS = ["files", "changes", "graph", "switch", "picker", "graphf"]
 
 # 按钮文字（各语言），用来找可点击区域
 LABELS = {
-    "zh-CN": {"changes": "变更", "graph": "图谱", "switch": "切换分支", "back": "返回", "done": "完成", "all": "✕"},
-    "zh-TW": {"changes": "變更", "graph": "圖譜", "switch": "切換分支", "back": "返回", "done": "完成", "all": "✕"},
-    "en": {"changes": "Changes", "graph": "Graph", "switch": "Switch branch", "back": "Back", "done": "Done", "all": "✕"},
-    "ja": {"changes": "変更", "graph": "グラフ", "switch": "ブランチ切替", "back": "戻る", "done": "完了", "all": "✕"},
-    "ko": {"changes": "변경", "graph": "그래프", "switch": "브랜치 전환", "back": "돌아가기", "done": "완료", "all": "✕"},
+    "zh-CN": {"files": "文件", "changes": "变更", "graph": "图谱", "switch": "切换分支", "back": "返回", "done": "完成", "all": "✕"},
+    "zh-TW": {"files": "檔案", "changes": "變更", "graph": "圖譜", "switch": "切換分支", "back": "返回", "done": "完成", "all": "✕"},
+    "en": {"files": "Files", "changes": "Changes", "graph": "Graph", "switch": "Switch branch", "back": "Back", "done": "Done", "all": "✕"},
+    "ja": {"files": "ファイル", "changes": "変更", "graph": "グラフ", "switch": "ブランチ切替", "back": "戻る", "done": "完了", "all": "✕"},
+    "ko": {"files": "파일", "changes": "변경", "graph": "그래프", "switch": "브랜치 전환", "back": "돌아가기", "done": "완료", "all": "✕"},
 }
 
 SGR = re.compile(r"\x1b\[([0-9;:]*)m")
@@ -117,10 +115,11 @@ def width(ch):
 
 def parse(text):
     grid = []
+    st = St()
     for line in text.split("\n")[:ROWS]:
         row = [(" ", St()) for _ in range(COLS)]
-        st, x, i = St(), 0, 0
-        while i < len(line) and x < COLS:
+        x, i = 0, 0
+        while i < len(line):
             m = SGR.match(line, i)
             if m:
                 sgr(st, m.group(1))
@@ -265,8 +264,7 @@ def find(grid, label, rows, nth=0):
 def hot(grid, lab, label, rows, to, nth=0):
     h = find(grid, lab[label], rows, nth)
     if not h:
-        print("  !! 没找到", label, file=sys.stderr)
-        return None
+        raise LookupError("找不到标签 %s（%s）" % (label, lab[label]))
     r, c = h
     a, e = bg_run(grid[r], c)
     return {"r": r, "c": a, "w": e - a, "to": to}
@@ -288,36 +286,47 @@ def right_runs(row):
     return runs
 
 
-os.makedirs(OUT, exist_ok=True)
-for L in LANGS:
-    lab = LABELS[L]
-    data = {"cols": COLS, "rows": ROWS, "screens": {}, "hot": {}}
-    grids = {}
-    for sc in SCREENS:
-        txt = open(os.path.join(SRC, "%s-%s.ansi" % (L, sc)), encoding="utf-8").read()
-        grids[sc] = parse(txt)
-        data["screens"][sc] = [row_html(r) for r in grids[sc]]
-    bottom = [ROWS - 2]
-    hs = {}
-    g = grids["changes"]
-    hs["changes"] = [hot(g, lab, "graph", [1], "graph")]  # 变更页没有切换分支，只能在图谱页切
-    for sc, back in (("graph", None), ("graphf", "graph")):
-        g = grids[sc]
-        lst = [hot(g, lab, "changes", [1], "changes"), hot(g, lab, "switch", bottom, "switch")]
-        runs = right_runs(g[1])
-        if runs:  # 最右边是分支筛选按钮
-            a, e = runs[0]
-            lst.append({"r": 1, "c": a, "w": e - a, "to": "picker"})
-        if back and len(runs) > 1:  # 「✕ 全部」清除筛选
-            a, e = runs[1]
-            lst.append({"r": 1, "c": a, "w": e - a, "to": back})
-        hs[sc] = lst
-    g = grids["switch"]  # 分支切换面板：「返回」回到打开它之前的页面
-    hs["switch"] = [hot(g, lab, "back", range(ROWS - 3, ROWS), "back")]
-    g = grids["picker"]
-    hs["picker"] = [hot(g, lab, "done", range(ROWS - 3, ROWS), "graphf")]
-    data["hot"] = {k: [h for h in v if h] for k, v in hs.items()}
-    p = os.path.join(OUT, "%s%s.json" % (L, SUFFIX))
-    with open(p, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
-    print(L, os.path.getsize(p) // 1024, "KB", {k: len(v) for k, v in data["hot"].items()})
+def main():
+    SRC, OUT = sys.argv[1], sys.argv[2]
+    SUFFIX = sys.argv[3] if len(sys.argv) > 3 else ""
+    os.makedirs(OUT, exist_ok=True)
+    for L in LANGS:
+        lab = LABELS[L]
+        data = {"cols": COLS, "rows": ROWS, "screens": {}, "hot": {}}
+        grids = {}
+        for sc in SCREENS:
+            txt = open(os.path.join(SRC, "%s-%s.ansi" % (L, sc)), encoding="utf-8").read()
+            grids[sc] = parse(txt)
+            data["screens"][sc] = [row_html(r) for r in grids[sc]]
+        try:
+            bottom = [ROWS - 2]
+            hs = {}
+            tabs = lambda g, *tos: [hot(g, lab, t, [1], t) for t in tos]
+            hs["files"] = tabs(grids["files"], "graph", "changes")
+            hs["changes"] = tabs(grids["changes"], "graph", "files")
+            for sc, back in (("graph", None), ("graphf", "graph")):
+                g = grids[sc]
+                lst = tabs(g, "changes", "files") + [hot(g, lab, "switch", bottom, "switch")]
+                runs = right_runs(g[1])
+                if runs:  # 最右边是分支筛选按钮
+                    a, e = runs[0]
+                    lst.append({"r": 1, "c": a, "w": e - a, "to": "picker"})
+                if back and len(runs) > 1:  # 「✕ 全部」清除筛选
+                    a, e = runs[1]
+                    lst.append({"r": 1, "c": a, "w": e - a, "to": back})
+                hs[sc] = lst
+            g = grids["switch"]  # 分支切换面板：「返回」回到打开它之前的页面
+            hs["switch"] = [hot(g, lab, "back", range(ROWS - 3, ROWS), "back")]
+            g = grids["picker"]
+            hs["picker"] = [hot(g, lab, "done", range(ROWS - 3, ROWS), "graphf")]
+        except LookupError as ex:
+            sys.exit("%s 截图里%s" % (L, ex))
+        data["hot"] = hs
+        p = os.path.join(OUT, "%s%s.json" % (L, SUFFIX))
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+        print(L, os.path.getsize(p) // 1024, "KB", {k: len(v) for k, v in data["hot"].items()})
+
+
+if __name__ == "__main__":
+    main()

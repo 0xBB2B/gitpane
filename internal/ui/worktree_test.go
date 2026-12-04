@@ -135,8 +135,8 @@ func newWTFilesFixture(t *testing.T, single bool) wtFilesFixture {
 
 	m := New(main, Options{})
 	m.w, m.h = 120, 30
-	m.tab = tabFiles
 	m = drain(m, m.Init())
+	m = key(m, runes("3"))
 	m.worktrees, _ = m.repo.Worktrees()
 	// git 列出的是解析过符号链接的真实路径（macOS 临时目录在 /private 下），断言用它
 	main = m.worktrees[0].Path
@@ -592,8 +592,8 @@ func TestTabBarRightButtonsNeverOverlapTabs(t *testing.T) {
 				}
 				for x := last.x0; x < last.x1; x++ {
 					after := click(m, x, 1, tea.MouseButtonLeft)
-					if after.tab != tabGraph || after.wtPicking {
-						t.Fatalf("单击最后一个标签的第 %d 列应切到图谱页且不打开工作区面板：tab=%v wtPicking=%v：%q", x, after.tab, after.wtPicking, line)
+					if after.tab != tabFiles || after.wtPicking {
+						t.Fatalf("单击最后一个标签的第 %d 列应切到文件页且不打开工作区面板：tab=%v wtPicking=%v：%q", x, after.tab, after.wtPicking, line)
 					}
 				}
 			})
@@ -696,11 +696,12 @@ func TestBrowseDirReadNotReissuedUntilResult(t *testing.T) {
 		name  string
 		start func(t *testing.T, f wtFilesFixture) (Model, []tea.Msg)
 	}{
-		{"启动", func(t *testing.T, f wtFilesFixture) (Model, []tea.Msg) {
+		{"按 3 进文件页", func(t *testing.T, f wtFilesFixture) (Model, []tea.Msg) {
 			m := New(f.main, Options{})
 			m.w, m.h = 120, 30
-			m.tab = tabFiles
-			return m, collect(m.Init())
+			pending := collect(m.Init())
+			nm, c := m.Update(runes("3"))
+			return nm.(Model), append(pending, collect(c)...)
 		}},
 		{"按 r 手动刷新", func(t *testing.T, f wtFilesFixture) (Model, []tea.Msg) {
 			nm, c := f.m.Update(runes("r"))
@@ -773,7 +774,7 @@ func TestBrowseTabSwitchWhileRevealPending(t *testing.T) {
 			off, m.offset[tabChanges], cur, m.cursor[tabChanges])
 	}
 
-	m = key(m, runes("1"))
+	m = key(m, runes("3"))
 	if got := cursorRow(m); !strings.HasSuffix(got, "order.go") {
 		t.Fatalf("切回文件页后光标应在 order.go 上：%q\n%s", got, plainJoined(m))
 	}

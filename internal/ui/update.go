@@ -157,8 +157,36 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.view.key != m.detailKey {
 			return m, nil // 过期结果
 		}
+		if cur := m.detail; cur.fc != nil && msg.view.fc != nil && cur.fc.Text == msg.view.fc.Text && len(cur.lines) > 0 && cur.lines[0].syn != nil {
+			if cur.fc.Size == msg.view.fc.Size && cur.fc.Truncated == msg.view.fc.Truncated {
+				cur.fc = msg.view.fc
+				m.detail = cur
+				return m, nil
+			}
+			view := msg.view // 文字没变且已上色：把旧颜色搬到新行上，免得刷新时闪回纯文本
+			view.lines = append([]dline(nil), view.lines...)
+			for i := 0; i < len(view.lines) && i < len(cur.lines) && view.lines[i].kind == dFileText && cur.lines[i].kind == dFileText; i++ {
+				view.lines[i].syn = cur.lines[i].syn
+			}
+			m.detail = view
+			m.clampOffset()
+			return m, nil
+		}
 		m.detail = msg.view
 		m.clampOffset()
+		return m, m.highlightIfNeeded()
+
+	case highlightMsg:
+		fc := m.detail.fc
+		if msg.key != m.detailKey || fc == nil || strings.TrimSuffix(fc.Text, "\n") != msg.text || msg.lines == nil {
+			return m, nil
+		}
+		lines := make([]dline, len(m.detail.lines))
+		copy(lines, m.detail.lines)
+		for i := 0; i < len(lines) && i < len(msg.lines) && lines[i].kind == dFileText; i++ {
+			lines[i].syn = &msg.lines[i]
+		}
+		m.detail.lines = lines
 		return m, nil
 
 	case spinner.TickMsg:
@@ -343,19 +371,19 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		cmd := m.switchTab((m.tab + 1) % numTabs)
 		return m, cmd
 	case "1":
-		cmd := m.switchTab(tabFiles)
+		cmd := m.switchTab(tabGraph)
 		return m, cmd
 	case "2":
 		cmd := m.switchTab(tabChanges)
 		return m, cmd
 	case "3":
-		cmd := m.switchTab(tabGraph)
+		cmd := m.switchTab(tabFiles)
 		return m, cmd
 	case "b":
 		// 切换分支只在图谱页；变更页右上角是「工作区」切换（git worktree），两者分开避免误操作。
 		// 图谱显示哪些分支只能点右上角的「全部分支 ▾」修改
 		if m.tab != tabGraph {
-			m.setMsg(lvInfo, i18n.T("切换分支请到图谱页（按 3）"))
+			m.setMsg(lvInfo, i18n.T("切换分支请到图谱页（按 1）"))
 			return m, nil
 		}
 		cmd := m.openSwitchPicker()
