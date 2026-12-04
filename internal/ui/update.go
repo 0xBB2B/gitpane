@@ -157,8 +157,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.view.key != m.detailKey {
 			return m, nil // 过期结果
 		}
+		if cur := m.detail; cur.fc != nil && msg.view.fc != nil && *cur.fc == *msg.view.fc && len(cur.lines) > 0 && cur.lines[0].syn != nil {
+			return m, nil // 内容没变且已上色：留着，免得刷新时闪回纯文本
+		}
 		m.detail = msg.view
 		m.clampOffset()
+		return m, m.highlightIfNeeded()
+
+	case highlightMsg:
+		fc := m.detail.fc
+		if msg.key != m.detailKey || fc == nil || strings.TrimSuffix(fc.Text, "\n") != msg.text || msg.lines == nil {
+			return m, nil
+		}
+		lines := make([]dline, len(m.detail.lines))
+		copy(lines, m.detail.lines)
+		for i := 0; i < len(lines) && i < len(msg.lines) && lines[i].kind == dFileText; i++ {
+			lines[i].syn = &msg.lines[i]
+		}
+		m.detail.lines = lines
 		return m, nil
 
 	case spinner.TickMsg:

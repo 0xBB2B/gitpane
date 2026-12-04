@@ -15,7 +15,7 @@ import (
 )
 
 // 详情区的一行。解析一次，按需渲染可见部分。
-type dkind int
+type dkind uint8
 
 const (
 	dCtx dkind = iota
@@ -44,10 +44,11 @@ type dline struct {
 	text      string
 	path      string
 	add, del  int
-	file      int  // 所属文件标题行的下标；-1 表示不属于任何文件（提交信息等）
-	collapsed bool // 仅 dFile：该文件是否折叠（渲染时由 visibleDetail 填）
-	cont      bool // 自动换行折出来的后续行：不画行号、符号和图标
-	src       int  // 自动换行时，这一屏幕行属于 foldedDetail 里的第几行
+	file      int       // 所属文件标题行的下标；-1 表示不属于任何文件（提交信息等）
+	collapsed bool      // 仅 dFile：该文件是否折叠（渲染时由 visibleDetail 填）
+	cont      bool      // 自动换行折出来的后续行：不画行号、符号和图标
+	src       int       // 自动换行时，这一屏幕行属于 foldedDetail 里的第几行
+	syn       *[]synSeg // 仅 dFileText：语法片段；nil 表示按纯文本显示
 }
 
 // detailView 是详情区的内容：标题栏 + 若干行。
@@ -474,7 +475,15 @@ func renderDLine(l dline, w, digits int) string {
 	case dText:
 		return paint(w, nil, sg(" "+l.text, fg(cMuted)))
 	case dFileText:
-		return paint(w, nil, sg(" "+num(l.new, digits)+"  ", gut), sg(expandTabs(l.text), fg(cText)))
+		segs := []seg{sg(" "+num(l.new, digits)+"  ", gut)}
+		if l.syn == nil {
+			segs = append(segs, sg(expandTabs(l.text), fg(cText)))
+		} else {
+			for _, s := range *l.syn {
+				segs = append(segs, sg(expandTabs(s.text), fg(synColor(s.role))))
+			}
+		}
+		return paint(w, nil, segs...)
 	case dNote:
 		return paint(w, nil, sg("   "+l.text, fg(cMuted)))
 	case dNoteWarn:

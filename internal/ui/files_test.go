@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
@@ -1242,7 +1243,7 @@ func TestFileContentLineNumbers(t *testing.T) {
 	t.Run("正文 text 色", func(t *testing.T) {
 		trueColor(t)
 		_, raws := detailRaw(m)
-		got := styleAt(t, raws[0], "package")
+		got := styleAt(t, raws[0], "order")
 		if !hasParams(got, colorParams(cText)) {
 			t.Fatalf("正文应是 text 色，实际 %q", got)
 		}
@@ -2097,5 +2098,565 @@ func TestFilesWrapSettingSharedWithChangesTab(t *testing.T) {
 	}
 	if n := xRows(back); n != 1 {
 		t.Fatalf("切回文件页长行仍应截断为 1 行，实际 %d", n)
+	}
+}
+
+const highlightViewSource = `package order
+
+// Total 汇总订单金额
+type Order struct {
+	Name string
+}
+
+func Total(n int) string {
+	return "total" + fmt.Sprint(50)
+}
+`
+
+var syntaxRoles = []synRole{synKeyword, synString, synComment, synNumber, synType, synFunc}
+
+// stepHeld 执行 cmd 并把结果送回 Update，但拦住 highlightMsg 不送。
+func stepHeld(m Model, cmd tea.Cmd) (Model, []tea.Msg) {
+	var held []tea.Msg
+	queue := []tea.Cmd{cmd}
+	for i := 0; i < 50 && len(queue) > 0; i++ {
+		var next []tea.Cmd
+		for _, q := range queue {
+			for _, msg := range collect(q) {
+				if _, ok := msg.(highlightMsg); ok {
+					held = append(held, msg)
+					continue
+				}
+				nm, c := m.Update(msg)
+				m = nm.(Model)
+				next = append(next, c)
+			}
+		}
+		queue = next
+	}
+	return m, held
+}
+
+func openHeld(t *testing.T, m Model, label string) (Model, []tea.Msg) {
+	t.Helper()
+	m, cmd := moveToLazy(t, refresh(m), label)
+	return stepHeld(m, cmd)
+}
+
+func openRootFileHeld(t *testing.T, name string, data []byte, setup func(Model) Model) (Model, []tea.Msg, filesFixture) {
+	t.Helper()
+	f := newFilesModel(t, false)
+	putFile(t, f.root, name, data)
+	m := f.m
+	if setup != nil {
+		m = setup(m)
+	}
+	m, held := openHeld(t, m, name)
+	return m, held, f
+}
+
+func mustHeld(t *testing.T, held []tea.Msg) {
+	t.Helper()
+	if len(held) == 0 {
+		t.Fatal("打开文件后应产生 highlightMsg")
+	}
+}
+
+func rowWith(t *testing.T, rows []string, sub string) string {
+	t.Helper()
+	for _, r := range rows {
+		if strings.Contains(ansi.Strip(r), sub) {
+			return r
+		}
+	}
+	t.Fatalf("内容区没有包含 %q 的行", sub)
+	return ""
+}
+
+func hasRoleColor(t *testing.T, m Model, rowSub, sub string, role synRole) bool {
+	t.Helper()
+	_, raws := detailRaw(m)
+	return hasParams(styleAt(t, rowWith(t, raws, rowSub), sub), colorParams(synColor(role)))
+}
+
+func anySyntaxColor(t *testing.T, m Model) bool {
+	t.Helper()
+	probes := []struct {
+		row, sub string
+		role     synRole
+	}{
+		{"func Total", "func", synKeyword},
+		{`return "total"`, `"total"`, synString},
+		{"// Total", "// Total", synComment},
+		{`return "total"`, "50", synNumber},
+		{"func Total", "string", synType},
+		{"func Total", "Total", synFunc},
+	}
+	for _, p := range probes {
+		if hasRoleColor(t, m, p.row, p.sub, p.role) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestHighlightColorsByRole(t *testing.T) {
+	for _, dark := range []bool{true, false} {
+		name := "浅色"
+		if dark {
+			name = "深色"
+		}
+		t.Run(name, func(t *testing.T) {
+			trueColor(t)
+			lipgloss.SetHasDarkBackground(dark)
+			m, held, _ := openRootFileHeld(t, "order.go", []byte(highlightViewSource), nil)
+			mustHeld(t, held)
+			m = feed(m, held)
+			cases := []struct {
+				name, row, sub string
+				role           synRole
+			}{
+				{"关键字", "func Total", "func", synKeyword},
+				{"字符串", `return "total"`, `"total"`, synString},
+				{"注释", "// Total", "// Total", synComment},
+				{"数字", `return "total"`, "50", synNumber},
+				{"类型", "func Total", "string", synType},
+				{"函数名", "func Total", "Total", synFunc},
+				{"正文", `return "total"`, "fmt", synPlain},
+			}
+			_, raws := detailRaw(m)
+			for _, c := range cases {
+				got := styleAt(t, rowWith(t, raws, c.row), c.sub)
+				if !hasParams(got, colorParams(synColor(c.role))) {
+					t.Errorf("%s：%q 应是 %v 的颜色，实际样式 %q", c.name, c.sub, c.role, got)
+				}
+				for _, g := range strings.Split(got, ",") {
+					if g == "1" || g == "3" || g == "4" || strings.HasPrefix(g, "48") {
+						t.Errorf("%s：只能换文字颜色，却带了 %q（%q）", c.name, g, got)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestHighlightPlainFirstThenColored(t *testing.T) {
+	trueColor(t)
+	m, held, _ := openRootFileHeld(t, "order.go", []byte(highlightViewSource), nil)
+	mustHeld(t, held)
+	hdrBefore, rowsBefore := detailPlain(m)
+	if !strings.Contains(strings.Join(rowsBefore, "\n"), `return "total" + fmt.Sprint(50)`) {
+		t.Fatalf("上色前应已显示全部文字：\n%s", strings.Join(rowsBefore, "\n"))
+	}
+	if anySyntaxColor(t, m) {
+		t.Fatal("highlightMsg 送回前不应有语法色")
+	}
+	m = feed(m, held)
+	if !anySyntaxColor(t, m) {
+		t.Fatal("highlightMsg 送回后应有语法色")
+	}
+	hdrAfter, rowsAfter := detailPlain(m)
+	if hdrBefore != hdrAfter || strings.Join(rowsBefore, "\n") != strings.Join(rowsAfter, "\n") {
+		t.Fatalf("上色不应改变文字，也不应出现提示：\n%s\n--\n%s", hdrBefore+"\n"+strings.Join(rowsBefore, "\n"), hdrAfter+"\n"+strings.Join(rowsAfter, "\n"))
+	}
+}
+
+func TestHighlightKeepsScrollSelectionAndWrap(t *testing.T) {
+	trueColor(t)
+	var src strings.Builder
+	src.WriteString("package order\n")
+	for i := 0; i < 200; i++ {
+		fmt.Fprintf(&src, "var v%d = %d\n", i, i)
+	}
+	m, held, _ := openRootFileHeld(t, "order.go", []byte(src.String()), nil)
+	mustHeld(t, held)
+	m.detailOff = 49
+	cursor, wrap := m.cursor[tabFiles], m.wrap
+	m = feed(m, held)
+	if m.detailOff != 49 || m.cursor[tabFiles] != cursor || m.wrap != wrap {
+		t.Fatalf("上色后滚动位置、选中行、自动换行应不变：off=%d cursor=%d wrap=%v", m.detailOff, m.cursor[tabFiles], m.wrap)
+	}
+	_, rows := detailRaw(m)
+	if !hasParams(styleAt(t, rowWith(t, rows, "v49"), "var"), colorParams(synColor(synKeyword))) {
+		t.Fatal("滚到中间的位置上色后也应有语法色")
+	}
+}
+
+func TestHighlightDoesNotChangeLayout(t *testing.T) {
+	trueColor(t)
+	long := "\tx := \"a\x01b\" // " + strings.Repeat("长x", 150)
+	src := "package order\nfunc A() {\n" + long + "\n}\n"
+	cases := []struct {
+		name  string
+		setup func(Model) Model
+	}{
+		{"自动换行", func(m Model) Model { m.w = 70; return m }},
+		{"关闭自动换行", func(m Model) Model { m.w = 70; return key(m, runes("w")) }},
+		{"宽窗口", func(m Model) Model { return m }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m, held, _ := openRootFileHeld(t, "order.go", []byte(src), c.setup)
+			mustHeld(t, held)
+			hdrBefore, before := detailPlain(m)
+			joined := strings.Join(before, "\n")
+			if !strings.Contains(joined, "�") || !strings.Contains(joined, "    x :=") {
+				t.Fatalf("前提：控制字符应显示为 �、制表符应是 4 个空格：\n%s", joined)
+			}
+			m = feed(m, held)
+			hdrAfter, after := detailPlain(m)
+			if hdrBefore != hdrAfter || len(before) != len(after) {
+				t.Fatalf("标题栏或行数变了：%q -> %q，%d -> %d", hdrBefore, hdrAfter, len(before), len(after))
+			}
+			for i := range before {
+				if before[i] != after[i] {
+					t.Fatalf("第 %d 行上色前后不同：\n%q\n%q", i, before[i], after[i])
+				}
+			}
+		})
+	}
+}
+
+func TestHighlightUnknownFormatStaysPlain(t *testing.T) {
+	trueColor(t)
+	for _, name := range []string{"LICENSE", "data.unknownext"} {
+		t.Run(name, func(t *testing.T) {
+			m, held, _ := openRootFileHeld(t, name, []byte("func \"a\" 50 // x\n"), nil)
+			_, before := detailPlain(m)
+			m = feed(m, held)
+			_, after := detailPlain(m)
+			if strings.Join(before, "\n") != strings.Join(after, "\n") {
+				t.Fatal("认不出格式的文件上色前后画面应相同")
+			}
+			_, raws := detailRaw(m)
+			row := rowWith(t, raws, "func")
+			for _, sub := range []string{"func", `"a"`, "50", "// x"} {
+				got := styleAt(t, row, sub)
+				for _, r := range syntaxRoles {
+					if hasParams(got, colorParams(synColor(r))) {
+						t.Fatalf("%q 不应有语法色 %v：%q", sub, r, got)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestHighlightStaleResultDropped(t *testing.T) {
+	trueColor(t)
+	var big strings.Builder
+	for big.Len() < 1000*1024 {
+		fmt.Fprintf(&big, "var v%d = %d\n", big.Len(), big.Len())
+	}
+	f := newFilesModel(t, false)
+	putFile(t, f.root, "a_big.go", []byte(big.String()))
+	putFile(t, f.root, "b_small.txt", []byte("func plain 50\n"))
+	m, cmd := moveToLazy(t, refresh(f.m), "a_big.go")
+	m, heldBig := stepHeld(m, cmd)
+	mustHeld(t, heldBig)
+	nm, cmd := m.Update(runes("j"))
+	m, _ = stepHeld(nm.(Model), cmd)
+	if hdr, _ := detailPlain(m); !strings.Contains(hdr, "b_small.txt") {
+		t.Fatalf("前提：应已切到另一个文件：%q", hdr)
+	}
+	before := m.View()
+	m = feed(m, heldBig)
+	if after := m.View(); after != before {
+		t.Fatal("旧文件的高亮结果不应影响新文件的画面")
+	}
+}
+
+func TestHighlightRefreshSameContentKeepsColor(t *testing.T) {
+	trueColor(t)
+	m, held, _ := openRootFileHeld(t, "order.go", []byte(highlightViewSource), nil)
+	mustHeld(t, held)
+	m = feed(m, held)
+	nm, cmd := m.Update(tickMsg{})
+	m, _ = stepHeld(nm.(Model), cmd)
+	if !anySyntaxColor(t, m) {
+		t.Fatal("内容没变的自动刷新读回后，在高亮结果回来之前也不应闪回纯文本")
+	}
+}
+
+func TestHighlightNotAppliedToNonTextStates(t *testing.T) {
+	trueColor(t)
+	t.Run("二进制", func(t *testing.T) {
+		m, held, _ := openRootFileHeld(t, "blob.go", make([]byte, 248*1024), nil)
+		m = feed(m, held)
+		_, rows := detailPlain(m)
+		if rows[1] != "   二进制文件，不显示内容 · 248 KB" {
+			t.Fatalf("二进制提示不变：%q", rows[1])
+		}
+	})
+	t.Run("空文件", func(t *testing.T) {
+		m, held, _ := openRootFileHeld(t, "empty.go", []byte{}, nil)
+		m = feed(m, held)
+		if _, rows := detailPlain(m); !allBlank(rows) {
+			t.Fatalf("空文件内容区应为空：\n%s", strings.Join(rows, "\n"))
+		}
+	})
+	t.Run("已不存在", func(t *testing.T) {
+		m, held, f := openRootFileHeld(t, "gone.go", []byte(highlightViewSource), nil)
+		m = feed(m, held)
+		if err := os.Remove(filepath.Join(f.root, "gone.go")); err != nil {
+			t.Fatal(err)
+		}
+		m = refresh(m)
+		if _, rows := detailPlain(m); rows[1] != "   文件已不存在" {
+			t.Fatalf("已不存在提示不变：%q", rows[1])
+		}
+	})
+	t.Run("读不出来", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("root 或 Windows 下 chmod 000 不影响读取")
+		}
+		m, held, f := openRootFileHeld(t, "noperm.go", []byte(highlightViewSource), func(m Model) Model { return m })
+		m = feed(m, held)
+		p := filepath.Join(f.root, "noperm.go")
+		if err := os.Chmod(p, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(p, 0o644) })
+		m = refresh(m)
+		if _, rows := detailPlain(m); rows[1] != "   ✗ 无法读取：permission denied" {
+			t.Fatalf("读取失败提示不变：%q", rows[1])
+		}
+	})
+}
+
+func TestDiffRenderingHasNoSyntaxColor(t *testing.T) {
+	trueColor(t)
+	m := selModel(t)
+	m.detail.lines = []dline{
+		{kind: dCtx, old: 1, new: 1, text: `func main() { x := "a" + 50 }`},
+		{kind: dCtx, old: 2, new: 2, text: "var s string"},
+	}
+	_, raws := detailRaw(m)
+	row := rowWith(t, raws, "func main")
+	for _, sub := range []string{"func", `"a"`, "50"} {
+		got := styleAt(t, row, sub)
+		for _, r := range []synRole{synKeyword, synString, synNumber, synFunc} {
+			if hasParams(got, colorParams(synColor(r))) {
+				t.Fatalf("diff 里的 %q 不应有语法色 %v：%q", sub, r, got)
+			}
+		}
+	}
+	if got := styleAt(t, rowWith(t, raws, "var s string"), "string"); hasParams(got, colorParams(synColor(synType))) {
+		t.Fatalf("diff 里的类型名不应有语法色：%q", got)
+	}
+}
+
+func TestHighlightInvalidUTF8KeepsLayout(t *testing.T) {
+	trueColor(t)
+	src := "int main() {\n\t/* \xb0\xa1\xb0\xa2 " + strings.Repeat("长x", 150) + " */\n\treturn 0;\n}\n"
+	cases := []struct {
+		name  string
+		setup func(Model) Model
+	}{
+		{"自动换行窄窗口", func(m Model) Model { m.w = 70; return m }},
+		{"关闭自动换行", func(m Model) Model { m.w = 70; return key(m, runes("w")) }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m, held, _ := openRootFileHeld(t, "gbk.c", []byte(src), c.setup)
+			hdrBefore, before := detailPlain(m)
+			m = feed(m, held)
+			hdrAfter, after := detailPlain(m)
+			if hdrBefore != hdrAfter || len(before) != len(after) {
+				t.Fatalf("标题栏或行数变了：%q -> %q，%d -> %d", hdrBefore, hdrAfter, len(before), len(after))
+			}
+			for i := range before {
+				if before[i] != after[i] {
+					t.Fatalf("第 %d 行上色前后不同：\n%q\n%q", i, before[i], after[i])
+				}
+			}
+		})
+	}
+}
+
+func TestHighlightOnlyForegroundColor(t *testing.T) {
+	for _, dark := range []bool{true, false} {
+		name := "浅色"
+		if dark {
+			name = "深色"
+		}
+		t.Run(name, func(t *testing.T) {
+			trueColor(t)
+			lipgloss.SetHasDarkBackground(dark)
+			m, held, _ := openRootFileHeld(t, "order.go", []byte(highlightViewSource), nil)
+			mustHeld(t, held)
+			m = feed(m, held)
+			_, raws := detailRaw(m)
+			colored := 0
+			for _, raw := range raws {
+				for _, cell := range perChar(raw) {
+					params := strings.SplitN(cell, "=", 2)[1]
+					isSyntax := false
+					for _, r := range append([]synRole{synPlain}, syntaxRoles...) {
+						if hasParams(params, colorParams(synColor(r))) {
+							isSyntax = true
+						}
+					}
+					for _, g := range strings.Split(params, ",") {
+						if g == "1" || g == "3" || strings.HasPrefix(g, "48") {
+							t.Fatalf("画面里不应有粗体、斜体或底色：%q（%q）", cell, params)
+						}
+					}
+					if isSyntax {
+						colored++
+					}
+				}
+			}
+			if colored == 0 {
+				t.Fatal("前提：画面里应有语法色的字符")
+			}
+		})
+	}
+}
+
+// pendingHighlight 把 cmd 产生的消息送回 Update，返回 detailMsg 处理后发起的高亮命令（不执行）。
+func pendingHighlight(m Model, cmd tea.Cmd) (Model, []tea.Cmd) {
+	var pending []tea.Cmd
+	for _, msg := range collect(cmd) {
+		nm, c := m.Update(msg)
+		m = nm.(Model)
+		if _, ok := msg.(detailMsg); ok && c != nil {
+			pending = append(pending, c)
+		}
+	}
+	return m, pending
+}
+
+func runHighlight(t *testing.T, cmds []tea.Cmd) highlightMsg {
+	t.Helper()
+	for _, msg := range collect(tea.Batch(cmds...)) {
+		if h, ok := msg.(highlightMsg); ok {
+			return h
+		}
+	}
+	t.Fatal("运行高亮命令应产出 highlightMsg")
+	return highlightMsg{}
+}
+
+func TestHighlightSupersededTaskSkipsWork(t *testing.T) {
+	t.Run("切到另一个文件", func(t *testing.T) {
+		f := newFilesModel(t, false)
+		putFile(t, f.root, "a.go", []byte(highlightViewSource))
+		putFile(t, f.root, "b.go", []byte(highlightViewSource))
+		m, cmd := moveToLazy(t, refresh(f.m), "a.go")
+		m, pendA := pendingHighlight(m, cmd)
+		if len(pendA) == 0 {
+			t.Fatal("打开 a.go 应发起高亮命令")
+		}
+		nm, cmd := m.Update(runes("j"))
+		_, pendB := pendingHighlight(nm.(Model), cmd)
+		if len(pendB) == 0 {
+			t.Fatal("切到 b.go 应发起高亮命令")
+		}
+		if got := runHighlight(t, pendA); got.lines != nil {
+			t.Fatal("已被 b.go 取代的 a.go 高亮任务应提前放弃，lines 应为 nil")
+		}
+		if got := runHighlight(t, pendB); got.lines == nil {
+			t.Fatal("b.go 的高亮任务应正常产出片段")
+		}
+	})
+	t.Run("同一文件内容变了", func(t *testing.T) {
+		f := newFilesModel(t, false)
+		putFile(t, f.root, "a.go", []byte(highlightViewSource))
+		m, cmd := moveToLazy(t, refresh(f.m), "a.go")
+		m, pendOld := pendingHighlight(m, cmd)
+		if len(pendOld) == 0 {
+			t.Fatal("打开 a.go 应发起高亮命令")
+		}
+		putFile(t, f.root, "a.go", []byte(highlightViewSource+"var z = 1\n"))
+		nm, cmd := m.Update(tickMsg{})
+		_, pendNew := pendingHighlight(nm.(Model), cmd)
+		if len(pendNew) == 0 {
+			t.Fatal("内容变了的刷新应发起新的高亮命令")
+		}
+		if got := runHighlight(t, pendOld); got.lines != nil {
+			t.Fatal("被新内容取代的旧高亮任务应提前放弃，lines 应为 nil")
+		}
+		if got := runHighlight(t, pendNew); got.lines == nil {
+			t.Fatal("新内容的高亮任务应正常产出片段")
+		}
+	})
+}
+
+// truncatedBigGo 是超过 1 MiB 的 .go 文件，1 MiB 处的截断点落在汉字中间。
+func truncatedBigGo() []byte {
+	const limit = 1 << 20
+	var b strings.Builder
+	for i := 0; b.Len() < limit-100; i++ {
+		fmt.Fprintf(&b, "var v%d = %d\n", i, i)
+	}
+	b.WriteString("// " + strings.Repeat("x", limit-2-b.Len()-3))
+	b.WriteString(strings.Repeat("汉", 10))
+	return []byte(b.String())
+}
+
+func TestHighlightTruncatedMidCharacterStillColored(t *testing.T) {
+	trueColor(t)
+	data := truncatedBigGo()
+	if !utf8.Valid(data) || len(data) <= 1<<20 {
+		t.Fatal("前提：文件应是合法 UTF-8 且超过 1 MiB")
+	}
+	m, held, _ := openRootFileHeld(t, "big.go", data, nil)
+	mustHeld(t, held)
+	hdrBefore, before := detailPlain(m)
+	m = feed(m, held)
+	_, raws := detailRaw(m)
+	if !hasParams(styleAt(t, rowWith(t, raws, "var v"), "var"), colorParams(synColor(synKeyword))) {
+		t.Fatal("截断点切在汉字中间的文件也应有语法色")
+	}
+	hdrAfter, after := detailPlain(m)
+	if hdrBefore != hdrAfter || len(before) != len(after) {
+		t.Fatalf("标题栏或行数变了：%q -> %q，%d -> %d", hdrBefore, hdrAfter, len(before), len(after))
+	}
+	for i := range before {
+		if before[i] != after[i] {
+			t.Fatalf("第 %d 行上色前后不同：\n%q\n%q", i, before[i], after[i])
+		}
+	}
+}
+
+func TestHighlightTaskAbandonedWhenSwitchingToNonText(t *testing.T) {
+	cases := []struct {
+		name  string
+		label string
+		setup func(t *testing.T, f filesFixture)
+	}{
+		{"目录行", "internal/", func(*testing.T, filesFixture) {}},
+		{"二进制文件", "a_blob.bin", func(t *testing.T, f filesFixture) {
+			putFile(t, f.root, "a_blob.bin", make([]byte, 248*1024))
+		}},
+		{"读不出来的文件", "a_noperm.txt", func(t *testing.T, f filesFixture) {
+			if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+				t.Skip("root 或 Windows 下 chmod 000 不影响读取")
+			}
+			putFile(t, f.root, "a_noperm.txt", []byte("x\n"))
+			p := filepath.Join(f.root, "a_noperm.txt")
+			if err := os.Chmod(p, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(p, 0o644) })
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFilesModel(t, false)
+			c.setup(t, f)
+			putFile(t, f.root, "z_big.go", []byte(highlightViewSource))
+			m, cmd := moveToLazy(t, refresh(f.m), "z_big.go")
+			m, pendBig := pendingHighlight(m, cmd)
+			if len(pendBig) == 0 {
+				t.Fatal("打开 z_big.go 应发起高亮命令")
+			}
+			m, cmd = moveToLazy(t, m, c.label)
+			pendingHighlight(m, cmd)
+			if got := runHighlight(t, pendBig); got.lines != nil {
+				t.Fatal("切到不需要高亮的详情后，旧高亮任务应提前放弃，lines 应为 nil")
+			}
+		})
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/charmbracelet/bubbles/spinner"
@@ -115,6 +116,9 @@ type Model struct {
 
 	detail    detailView
 	detailKey string
+	hlGen     *atomic.Uint64 // 高亮任务的代数，指针让模型复制后仍共享
+	hlKey     string         // 已为哪个详情（key）和内容（hlText）发过高亮任务
+	hlText    string
 	detailOff int        // 详情区滚动位置（按屏幕行算，开启换行时一行代码可能占多行）
 	wrap      bool       // 详情区长行自动换行（默认开启）；关闭时截断显示
 	vcache    *rowsCache // visibleDetail 的缓存（指针，模型复制后仍共享）
@@ -159,7 +163,7 @@ func New(dir string, opts Options) Model {
 	sp.Spinner = spinner.MiniDot
 	sp.Style = fg(cAccent)
 
-	m := Model{dir: dir, opts: opts, collapsed: map[string]bool{}, fileFold: map[string]bool{}, vcache: &rowsCache{},
+	m := Model{dir: dir, opts: opts, collapsed: map[string]bool{}, fileFold: map[string]bool{}, vcache: &rowsCache{}, hlGen: &atomic.Uint64{},
 		graphLimit: graphPage, input: ti, spin: sp}
 	var dp detailPrefs
 	m.split, dp = loadLayout()
@@ -545,9 +549,16 @@ func (m Model) buildVisibleDetail(w int) []dline {
 			out = append(out, l)
 			continue
 		}
+		var syns [][]synSeg
+		if l.syn != nil {
+			syns = splitSegs(*l.syn, parts)
+		}
 		for j, p := range parts {
 			c := l
 			c.text, c.cont = p, j > 0
+			if syns != nil {
+				c.syn = &syns[j]
+			}
 			out = append(out, c)
 		}
 	}
@@ -614,6 +625,19 @@ func (m *Model) toggleAllFiles() {
 	m.clampOffset()
 }
 
+// highlightIfNeeded 在文件详情是未高亮的纯文本、且这份内容还没发过高亮任务时发出后台高亮。
+func (m *Model) highlightIfNeeded() tea.Cmd {
+	fc := m.detail.fc
+	if fc == nil || len(m.detail.lines) == 0 || m.detail.lines[0].kind != dFileText {
+		return nil
+	}
+	if m.hlKey == m.detailKey && m.hlText == fc.Text {
+		return nil
+	}
+	m.hlKey, m.hlText = m.detailKey, fc.Text
+	return highlightCmd(m.detailKey, m.detail.head.name, strings.TrimSuffix(fc.Text, "\n"), m.hlGen, m.hlGen.Add(1))
+}
+
 // syncDetail 在详情目标改变时清空并重新加载。
 func (m *Model) syncDetail() tea.Cmd {
 	key, _ := m.detailTarget()
@@ -622,6 +646,8 @@ func (m *Model) syncDetail() tea.Cmd {
 	}
 	m.detailKey, m.detailOff = key, 0
 	m.detail = detailView{}
+	m.hlKey, m.hlText = "", ""
+	m.hlGen.Add(1)
 	return m.detailCmd()
 }
 
