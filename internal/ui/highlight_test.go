@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 )
 
 const highlightGoSource = `package order
@@ -394,5 +395,68 @@ func TestHighlightTruncatedShrunkToSameTextRemovesNote(t *testing.T) {
 	requireKeywordColor(t, m, "显示的文字没变，语法色应保留")
 	if strings.Contains(paneText(m), "只显示了前") || strings.Contains(lastNote(m), "只显示了前") {
 		t.Fatal("文件缩短到不再截断，提示行应消失")
+	}
+}
+
+func noWrapModel(t *testing.T, name, line string) Model {
+	t.Helper()
+	trueColor(t)
+	m, held, _ := openRootFileHeld(t, name, []byte(line+"\n"), nil)
+	mustHeld(t, held)
+	m = feed(m, held)
+	m = key(m, runes("w"))
+	if m.wrap {
+		t.Fatal("前提：应已关闭自动换行")
+	}
+	return m
+}
+
+func contentCol(t *testing.T, name, probe string) int {
+	t.Helper()
+	m := noWrapModel(t, name, probe)
+	_, rows := detailPlain(m)
+	return strings.Index(rowWith(t, rows, probe), probe)
+}
+
+func rawRowWith(t *testing.T, m Model, sub string) string {
+	t.Helper()
+	_, raws := detailRaw(m)
+	return ansi.Strip(rowWith(t, raws, sub))
+}
+
+func TestEllipsisWhenColoredSegmentEndsAtLastColumn(t *testing.T) {
+	col := contentCol(t, "edge.go", "func Foo() {}")
+	w := noWrapModel(t, "edge.go", "x").geom().detailW
+	line := strings.Repeat(" ", w-col-len("func")) + "func Foo() {}"
+	m := noWrapModel(t, "edge.go", line)
+	if !hasRoleColor(t, m, "fun", "fun", synKeyword) {
+		t.Fatal("「…」前面的 fun 应保留关键字颜色")
+	}
+	row := rawRowWith(t, m, "fun")
+	if ansi.StringWidth(row) != w || !strings.HasSuffix(row, "…") {
+		t.Fatalf("上色片段正好在最后一列结束且后面还有内容：应宽 %d 并以 … 结尾：%q", w, row)
+	}
+}
+
+func TestEllipsisWhenPlainLineTooLong(t *testing.T) {
+	col := contentCol(t, "edge.txt", "word")
+	w := noWrapModel(t, "edge.txt", "x").geom().detailW
+	m := noWrapModel(t, "edge.txt", "word"+strings.Repeat("a", w))
+	row := rawRowWith(t, m, "word")
+	if ansi.StringWidth(row) != w || !strings.HasSuffix(row, "…") || col < 0 {
+		t.Fatalf("纯文本长行应宽 %d 并以 … 结尾：%q", w, row)
+	}
+}
+
+func TestNoEllipsisWhenLineFitsExactly(t *testing.T) {
+	for _, name := range []string{"fit.go", "fit.txt"} {
+		col := contentCol(t, name, "func Foo() {}")
+		w := noWrapModel(t, name, "x").geom().detailW
+		line := "func Foo() {}" + strings.Repeat(" ", w-col-len("func Foo() {}")-1) + "z"
+		m := noWrapModel(t, name, line)
+		row := rawRowWith(t, m, "fun")
+		if ansi.StringWidth(row) != w || !strings.HasSuffix(row, "z") || strings.Contains(row, "…") {
+			t.Fatalf("%s：刚好放得下时应以 z 结尾且没有 …：%q", name, row)
+		}
 	}
 }

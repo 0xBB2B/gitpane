@@ -257,7 +257,7 @@ func isBidi(r rune) bool {
 func paint(w int, bg lipgloss.TerminalColor, segs ...seg) string {
 	var b strings.Builder
 	used := 0
-	for _, sgm := range segs {
+	for i, sgm := range segs {
 		if used >= w {
 			break
 		}
@@ -270,8 +270,9 @@ func paint(w int, bg lipgloss.TerminalColor, segs ...seg) string {
 		}
 		txt := sgm.s
 		sw := textWidth(txt)
-		if used+sw > w {
-			txt = ansi.Truncate(txt, w-used, "…")
+		if used+sw > w || (used+sw == w && hasText(segs[i+1:])) {
+			t := ansi.Truncate(txt, w-used-1, "")
+			txt = t + strings.Repeat(" ", w-used-1-textWidth(t)) + "…"
 			sw = textWidth(txt)
 		}
 		writeStyled(&b, st, txt)
@@ -285,6 +286,15 @@ func paint(w int, bg lipgloss.TerminalColor, segs ...seg) string {
 		writeStyled(&b, pad, strings.Repeat(" ", w-used))
 	}
 	return b.String()
+}
+
+func hasText(segs []seg) bool {
+	for _, s := range segs {
+		if strings.TrimSpace(s.s) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // rightAlign 生成左右两组片段之间的空白，使右组贴右边。
@@ -481,7 +491,11 @@ func renderDLine(l dline, w, digits int) string {
 		} else {
 			used := textWidth(segs[0].s)
 			for _, s := range *l.syn {
-				if used > w {
+				if used >= w {
+					if strings.TrimSpace(s.text) == "" {
+						continue
+					}
+					segs = append(segs, seg{s: "…"})
 					break
 				}
 				sgm := sg(expandTabs(s.text), fg(synColor(s.role)))
