@@ -18,10 +18,8 @@ import sys
 import unicodedata
 
 COLS, ROWS = 128, 30
-SRC, OUT = sys.argv[1], sys.argv[2]
-SUFFIX = sys.argv[3] if len(sys.argv) > 3 else ""
 LANGS = ["zh-CN", "zh-TW", "en", "ja", "ko"]
-SCREENS = ["changes", "graph", "switch", "picker", "graphf"]
+SCREENS = ["files", "changes", "graph", "switch", "picker", "graphf"]
 
 # 按钮文字（各语言），用来找可点击区域
 LABELS = {
@@ -288,36 +286,43 @@ def right_runs(row):
     return runs
 
 
-os.makedirs(OUT, exist_ok=True)
-for L in LANGS:
-    lab = LABELS[L]
-    data = {"cols": COLS, "rows": ROWS, "screens": {}, "hot": {}}
-    grids = {}
-    for sc in SCREENS:
-        txt = open(os.path.join(SRC, "%s-%s.ansi" % (L, sc)), encoding="utf-8").read()
-        grids[sc] = parse(txt)
-        data["screens"][sc] = [row_html(r) for r in grids[sc]]
-    bottom = [ROWS - 2]
-    hs = {}
-    g = grids["changes"]
-    hs["changes"] = [hot(g, lab, "graph", [1], "graph")]  # 变更页没有切换分支，只能在图谱页切
-    for sc, back in (("graph", None), ("graphf", "graph")):
-        g = grids[sc]
-        lst = [hot(g, lab, "changes", [1], "changes"), hot(g, lab, "switch", bottom, "switch")]
-        runs = right_runs(g[1])
-        if runs:  # 最右边是分支筛选按钮
-            a, e = runs[0]
-            lst.append({"r": 1, "c": a, "w": e - a, "to": "picker"})
-        if back and len(runs) > 1:  # 「✕ 全部」清除筛选
-            a, e = runs[1]
-            lst.append({"r": 1, "c": a, "w": e - a, "to": back})
-        hs[sc] = lst
-    g = grids["switch"]  # 分支切换面板：「返回」回到打开它之前的页面
-    hs["switch"] = [hot(g, lab, "back", range(ROWS - 3, ROWS), "back")]
-    g = grids["picker"]
-    hs["picker"] = [hot(g, lab, "done", range(ROWS - 3, ROWS), "graphf")]
-    data["hot"] = {k: [h for h in v if h] for k, v in hs.items()}
-    p = os.path.join(OUT, "%s%s.json" % (L, SUFFIX))
-    with open(p, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
-    print(L, os.path.getsize(p) // 1024, "KB", {k: len(v) for k, v in data["hot"].items()})
+def main():
+    SRC, OUT = sys.argv[1], sys.argv[2]
+    SUFFIX = sys.argv[3] if len(sys.argv) > 3 else ""
+    os.makedirs(OUT, exist_ok=True)
+    for L in LANGS:
+        lab = LABELS[L]
+        data = {"cols": COLS, "rows": ROWS, "screens": {}, "hot": {}}
+        grids = {}
+        for sc in SCREENS:
+            txt = open(os.path.join(SRC, "%s-%s.ansi" % (L, sc)), encoding="utf-8").read()
+            grids[sc] = parse(txt)
+            data["screens"][sc] = [row_html(r) for r in grids[sc]]
+        bottom = [ROWS - 2]
+        hs = {}
+        g = grids["changes"]
+        hs["changes"] = [hot(g, lab, "graph", [1], "graph")]  # 变更页没有切换分支，只能在图谱页切
+        for sc, back in (("graph", None), ("graphf", "graph")):
+            g = grids[sc]
+            lst = [hot(g, lab, "changes", [1], "changes"), hot(g, lab, "switch", bottom, "switch")]
+            runs = right_runs(g[1])
+            if runs:  # 最右边是分支筛选按钮
+                a, e = runs[0]
+                lst.append({"r": 1, "c": a, "w": e - a, "to": "picker"})
+            if back and len(runs) > 1:  # 「✕ 全部」清除筛选
+                a, e = runs[1]
+                lst.append({"r": 1, "c": a, "w": e - a, "to": back})
+            hs[sc] = lst
+        g = grids["switch"]  # 分支切换面板：「返回」回到打开它之前的页面
+        hs["switch"] = [hot(g, lab, "back", range(ROWS - 3, ROWS), "back")]
+        g = grids["picker"]
+        hs["picker"] = [hot(g, lab, "done", range(ROWS - 3, ROWS), "graphf")]
+        data["hot"] = {k: [h for h in v if h] for k, v in hs.items()}
+        p = os.path.join(OUT, "%s%s.json" % (L, SUFFIX))
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+        print(L, os.path.getsize(p) // 1024, "KB", {k: len(v) for k, v in data["hot"].items()})
+
+
+if __name__ == "__main__":
+    main()
