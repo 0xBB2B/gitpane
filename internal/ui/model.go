@@ -22,9 +22,9 @@ const refreshEvery = 2 * time.Second
 type tab int
 
 const (
-	tabFiles tab = iota
+	tabGraph tab = iota
 	tabChanges
-	tabGraph
+	tabFiles
 	numTabs
 )
 

@@ -33,7 +33,7 @@ const (
 	minDetailW = 24
 )
 
-var tabNames = [numTabs]string{"files", "changes", "graph"}
+var tabNames = [numTabs]string{"graph", "changes", "files"}
 
 func layoutFile() string {
 	dir, err := os.UserConfigDir()

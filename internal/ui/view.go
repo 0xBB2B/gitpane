@@ -160,7 +160,7 @@ func (m Model) tabButtons() []button {
 	if n := m.changeCount(); n > 0 {
 		changes = fmt.Sprintf(i18n.T("变更 %d"), n)
 	}
-	return place(1, m.w, []button{{id: "0", label: i18n.T("文件")}, {id: "1", label: changes}, {id: "2", label: i18n.T("图谱")}})
+	return place(1, m.w, []button{{id: "0", label: i18n.T("图谱")}, {id: "1", label: changes}, {id: "2", label: i18n.T("文件")}})
 }
 
 func (m Model) bottomButtons() []button {
@@ -834,7 +834,7 @@ func (m Model) viewHelp() string {
 		items []item
 	}{
 		{i18n.T("通用"), []item{
-			{"Tab / 1 2 3", i18n.T("切换 文件 / 变更 / 图谱")},
+			{"Tab / 1 2 3", i18n.T("切换 图谱 / 变更 / 文件")},
 			{"j k ↑ ↓", i18n.T("上下移动")},
 			{"g G", i18n.T("到顶 / 到底")},
 			{"J K", i18n.T("详情区翻页（也可以滚轮）")},

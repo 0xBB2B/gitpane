@@ -53,3 +53,18 @@ func TestFilesSplitPersisted(t *testing.T) {
 		t.Fatal("其它页比例不应受影响")
 	}
 }
+
+func TestLayoutRatiosFollowTabNames(t *testing.T) {
+	isolateConfig(t)
+	p := layoutFile()
+	if err := os.MkdirAll(p[:strings.LastIndex(p, string(os.PathSeparator))], 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(`{"files": {"stack": 0.3}, "graph": {"stack": 0.7}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := New(t.TempDir(), Options{})
+	if m.split[tabFiles].Stack != 0.3 || m.split[tabGraph].Stack != 0.7 || m.split[tabChanges] != (splitPref{}) {
+		t.Fatalf("各页应读到自己的比例：files=%+v graph=%+v changes=%+v", m.split[tabFiles], m.split[tabGraph], m.split[tabChanges])
+	}
+}

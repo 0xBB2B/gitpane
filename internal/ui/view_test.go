@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/0xBB2B/gitpane/internal/i18n"
 )
 
 func helpRows(t *testing.T) []string {
@@ -62,11 +64,57 @@ func TestHelpGeneralSection(t *testing.T) {
 	if len(sec) == 0 {
 		t.Fatal("找不到「通用」组")
 	}
-	if !strings.Contains(sec[0], "Tab / 1 2 3") || !strings.Contains(sec[0], "切换 文件 / 变更 / 图谱") {
-		t.Fatalf("「通用」第一行应是 Tab / 1 2 3 切换 文件 / 变更 / 图谱：%q", sec[0])
+	if !strings.Contains(sec[0], "Tab / 1 2 3") || !strings.Contains(sec[0], "切换 图谱 / 变更 / 文件") {
+		t.Fatalf("「通用」第一行应是 Tab / 1 2 3 切换 图谱 / 变更 / 文件：%q", sec[0])
 	}
 	if !strings.Contains(strings.Join(sec, "\n"), "切换工作区（git worktree），不会执行 git switch") {
 		t.Fatal("「通用」组应含 t 切换工作区一行")
+	}
+}
+
+func TestHelpGeneralFirstRowTranslations(t *testing.T) {
+	tests := []struct {
+		lang i18n.Lang
+		want string
+	}{
+		{i18n.ZhTW, "切換 圖譜 / 變更 / 檔案"},
+		{i18n.En, "Switch between Graph / Changes / Files"},
+		{i18n.Ja, "グラフ / 変更 / ファイルを切り替え"},
+		{i18n.Ko, "그래프 / 변경 / 파일 전환"},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.lang), func(t *testing.T) {
+			i18n.Set(tt.lang)
+			t.Cleanup(func() { i18n.Set(i18n.ZhCN) })
+			m := newTestModel(t)
+			m.h = 100
+			var first string
+			for _, l := range strings.Split(ansi.Strip(m.viewHelp()), "\n") {
+				if strings.Contains(l, "Tab / 1 2 3") {
+					first = l
+					break
+				}
+			}
+			if !strings.Contains(first, tt.want) {
+				t.Fatalf("Tab / 1 2 3 一行应含 %q：%q", tt.want, first)
+			}
+		})
+	}
+}
+
+func TestHelpGroupOrder(t *testing.T) {
+	rows := helpRows(t)
+	at := map[string]int{}
+	for i, r := range rows {
+		at[r] = i
+	}
+	prev := -1
+	for _, title := range []string{"通用", "文件", "变更", "图谱与分支", "鼠标"} {
+		i, ok := at["  "+title]
+		if !ok || i <= prev {
+			t.Fatalf("分组顺序应为 通用、文件、变更、图谱与分支、鼠标，%q 位置 %d（前一组 %d）", title, i, prev)
+		}
+		prev = i
 	}
 }
 

@@ -8,6 +8,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/0xBB2B/gitpane/internal/i18n"
 )
 
 func isolateConfig(t testing.TB) {
@@ -45,24 +47,24 @@ func press(t *testing.T, m Model, k tea.KeyMsg) Model {
 
 func runes(s string) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)} }
 
-func TestTabsStartOnFilesAndLabelOrder(t *testing.T) {
+func TestTabsStartOnGraphAndLabelOrder(t *testing.T) {
 	m := newRepoModel(t)
-	if m.tab != tabFiles {
-		t.Fatalf("启动后应在文件页，实际 %d", m.tab)
+	if m.tab != tabGraph {
+		t.Fatalf("启动后应在图谱页，实际 %d", m.tab)
 	}
 	lines := strings.Split(ansi.Strip(m.View()), "\n")
 	var bar string
 	for _, l := range lines[:min(4, len(lines))] {
-		if strings.Contains(l, "文件") && strings.Contains(l, "变更") && strings.Contains(l, "图谱") {
+		if strings.Contains(l, "图谱") && strings.Contains(l, "变更") && strings.Contains(l, "文件") {
 			bar = l
 			break
 		}
 	}
 	if bar == "" {
-		t.Fatalf("标签栏应含文件、变更、图谱：\n%s", strings.Join(lines[:min(4, len(lines))], "\n"))
+		t.Fatalf("标签栏应含图谱、变更、文件：\n%s", strings.Join(lines[:min(4, len(lines))], "\n"))
 	}
-	if !(strings.Index(bar, "文件") < strings.Index(bar, "变更") && strings.Index(bar, "变更") < strings.Index(bar, "图谱")) {
-		t.Fatalf("标签顺序应为 文件、变更、图谱：%q", bar)
+	if !(strings.Index(bar, "图谱") < strings.Index(bar, "变更") && strings.Index(bar, "变更") < strings.Index(bar, "文件")) {
+		t.Fatalf("标签顺序应为 图谱、变更、文件：%q", bar)
 	}
 }
 
@@ -72,8 +74,9 @@ func TestTabSwitchKeys(t *testing.T) {
 		keys []tea.KeyMsg
 		want []tab
 	}{
-		{"数字键", []tea.KeyMsg{runes("2"), runes("3"), runes("1")}, []tab{tabChanges, tabGraph, tabFiles}},
-		{"Tab 循环", []tea.KeyMsg{{Type: tea.KeyTab}, {Type: tea.KeyTab}, {Type: tea.KeyTab}}, []tab{tabChanges, tabGraph, tabFiles}},
+		{"数字键", []tea.KeyMsg{runes("2"), runes("3"), runes("1")}, []tab{tabChanges, tabFiles, tabGraph}},
+		{"Tab 循环", []tea.KeyMsg{{Type: tea.KeyTab}, {Type: tea.KeyTab}, {Type: tea.KeyTab}}, []tab{tabChanges, tabFiles, tabGraph}},
+		{"Shift+Tab 循环", []tea.KeyMsg{{Type: tea.KeyShiftTab}, {Type: tea.KeyShiftTab}, {Type: tea.KeyShiftTab}}, []tab{tabChanges, tabFiles, tabGraph}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -89,12 +92,12 @@ func TestTabSwitchKeys(t *testing.T) {
 }
 
 func TestBranchKeyOutsideGraphShowsHint(t *testing.T) {
-	const hint = "切换分支请到图谱页（按 3）"
+	const hint = "切换分支请到图谱页（按 1）"
 	tests := []struct {
 		name string
 		key  string
 	}{
-		{"文件页", "1"},
+		{"文件页", "3"},
 		{"变更页", "2"},
 	}
 	for _, tt := range tests {
@@ -116,6 +119,30 @@ func TestBranchKeyOutsideGraphShowsHint(t *testing.T) {
 	}
 }
 
+func TestBranchKeyHintTranslations(t *testing.T) {
+	tests := []struct {
+		lang i18n.Lang
+		want string
+	}{
+		{i18n.ZhTW, "切換分支請到圖譜頁（按 1）"},
+		{i18n.En, "Switch branches on the Graph tab (press 1)"},
+		{i18n.Ja, "ブランチの切り替えはグラフ画面で（1 キー）"},
+		{i18n.Ko, "브랜치 전환은 그래프 화면에서 (1 누르기)"},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.lang), func(t *testing.T) {
+			i18n.Set(tt.lang)
+			t.Cleanup(func() { i18n.Set(i18n.ZhCN) })
+			m := newRepoModel(t)
+			m = press(t, m, runes("3"))
+			m = press(t, m, runes("b"))
+			if !strings.Contains(m.msg, tt.want) {
+				t.Fatalf("状态栏消息应含 %q，实际 %q", tt.want, m.msg)
+			}
+		})
+	}
+}
+
 func TestNotRepoKeepsPlaceholder(t *testing.T) {
 	isolateConfig(t)
 	m := New(t.TempDir(), Options{})
@@ -131,8 +158,8 @@ func TestTabBarMouseClickSwitchesTab(t *testing.T) {
 		want  tab
 	}{
 		{"变更", tabChanges},
-		{"图谱", tabGraph},
 		{"文件", tabFiles},
+		{"图谱", tabGraph},
 	}
 	m := newRepoModel(t)
 	for _, tt := range tests {
@@ -153,9 +180,10 @@ func TestTabBarMouseClickSwitchesTab(t *testing.T) {
 }
 
 func TestBranchKeyOnGraphOpensSwitchPicker(t *testing.T) {
-	const hint = "切换分支请到图谱页（按 3）"
+	const hint = "切换分支请到图谱页（按 1）"
 	m := newRepoModel(t)
-	m = press(t, m, runes("3"))
+	m = press(t, m, runes("2"))
+	m = press(t, m, runes("1"))
 	m = press(t, m, runes("b"))
 	if !m.picking || !m.pickSwitchMode {
 		t.Fatalf("图谱页按 b 应打开切换分支面板：picking=%v pickSwitchMode=%v", m.picking, m.pickSwitchMode)

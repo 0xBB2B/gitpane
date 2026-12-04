@@ -592,8 +592,8 @@ func TestTabBarRightButtonsNeverOverlapTabs(t *testing.T) {
 				}
 				for x := last.x0; x < last.x1; x++ {
 					after := click(m, x, 1, tea.MouseButtonLeft)
-					if after.tab != tabGraph || after.wtPicking {
-						t.Fatalf("单击最后一个标签的第 %d 列应切到图谱页且不打开工作区面板：tab=%v wtPicking=%v：%q", x, after.tab, after.wtPicking, line)
+					if after.tab != tabFiles || after.wtPicking {
+						t.Fatalf("单击最后一个标签的第 %d 列应切到文件页且不打开工作区面板：tab=%v wtPicking=%v：%q", x, after.tab, after.wtPicking, line)
 					}
 				}
 			})
@@ -773,7 +773,7 @@ func TestBrowseTabSwitchWhileRevealPending(t *testing.T) {
 			off, m.offset[tabChanges], cur, m.cursor[tabChanges])
 	}
 
-	m = key(m, runes("1"))
+	m = key(m, runes("3"))
 	if got := cursorRow(m); !strings.HasSuffix(got, "order.go") {
 		t.Fatalf("切回文件页后光标应在 order.go 上：%q\n%s", got, plainJoined(m))
 	}

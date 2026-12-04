@@ -130,6 +130,7 @@ func newFilesModel(t *testing.T, withSecret bool) filesFixture {
 	}
 	m := New(dir, Options{})
 	m.w, m.h = 120, 30
+	m.tab = tabFiles
 	m = drain(m, m.Init())
 	return filesFixture{m: m, root: dir}
 }
@@ -201,9 +202,6 @@ func clickRow(m Model, label string, b tea.MouseButton) Model {
 func TestFilesInitialRootOnly(t *testing.T) {
 	f := newFilesModel(t, true)
 	m := f.m
-	if m.tab != tabFiles {
-		t.Fatalf("启动应在文件页，实际 %d", m.tab)
-	}
 	_, plain := listRows(m)
 	var names []string
 	for _, p := range plain {
@@ -1796,6 +1794,7 @@ func newFlatModel(t *testing.T, files map[string]string) filesFixture {
 	}
 	m := New(dir, Options{})
 	m.w, m.h = 120, 30
+	m.tab = tabFiles
 	m = drain(m, m.Init())
 	return filesFixture{m: m, root: dir}
 }
@@ -1862,14 +1861,14 @@ func TestBrowseOtherTabTickDoesNotStallFilesRefresh(t *testing.T) {
 		key  string
 	}{
 		{"变更页的定时刷新", "2"},
-		{"图谱页的定时刷新", "3"},
+		{"图谱页的定时刷新", "1"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFilesModel(t, false)
 			m := key(f.m, runes(c.key))
 			m = refresh(refresh(m))
-			m = key(m, runes("1"))
+			m = key(m, runes("3"))
 			if m.tab != tabFiles {
 				t.Fatalf("应切回文件页：%d", m.tab)
 			}
@@ -1947,6 +1946,7 @@ func TestBrowseSwitchRepoWhileFirstReadPending(t *testing.T) {
 			f := newFlatModel(t, map[string]string{"old.txt": "x\n"})
 			m := New(f.root, Options{})
 			m.w, m.h = 120, 30
+			m.tab = tabFiles
 			oldPending := collect(m.Init())
 			if countDirLists(oldPending) == 0 {
 				t.Fatal("测试前提：启动应发出目录读取")
@@ -2091,7 +2091,7 @@ func TestFilesWrapSettingSharedWithChangesTab(t *testing.T) {
 		t.Fatalf("变更页 diff 的长行应截断为 1 行显示，实际占 %d 行\n%s", n, ansi.Strip(cm.View()))
 	}
 
-	back := key(cm, runes("1"))
+	back := key(cm, runes("3"))
 	if back.tab != tabFiles || back.wrap {
 		t.Fatalf("切回文件页仍应是截断：tab=%v wrap=%v", back.tab, back.wrap)
 	}
