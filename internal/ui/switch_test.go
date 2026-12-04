@@ -34,7 +34,7 @@ func TestSwitchPicker(t *testing.T) {
 	git("branch", "feature/login")
 	git("worktree", "add", "-q", filepath.Join(base, "app-wt"), "feature/login")
 
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateConfig(t)
 	m := New(dir, Options{})
 	m.w, m.h = 120, 30
 	m.worktrees, _ = m.repo.Worktrees()

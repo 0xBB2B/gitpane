@@ -8,7 +8,7 @@ import (
 )
 
 func selModel(t *testing.T) Model {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateConfig(t)
 	m := New(t.TempDir(), Options{})
 	m.w, m.h = 120, 30
 	m.wrap = true

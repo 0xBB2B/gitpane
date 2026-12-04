@@ -35,7 +35,7 @@ func TestTagFlow(t *testing.T) {
 	git("commit", "-q", "--allow-empty", "-m", "one")
 	git("tag", "-a", "v0.6.0", "-m", "v0.6.0")
 
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateConfig(t)
 	m := New(dir, Options{})
 	m.w, m.h = 120, 30
 

@@ -10,13 +10,21 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+func isolateConfig(t testing.TB) {
+	t.Helper()
+	dir := t.TempDir()
+	// os.UserConfigDir 在 Linux 读 XDG_CONFIG_HOME、macOS 读 HOME、Windows 读 AppData，三个都要指向临时目录
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("HOME", dir)
+	t.Setenv("AppData", dir)
+}
+
 func newRepoModel(t *testing.T) Model {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("没有 git")
 	}
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
+	isolateConfig(t)
 	dir := t.TempDir()
 	cmd := exec.Command("git", "init", "-q", "-b", "main")
 	cmd.Dir = dir
@@ -109,8 +117,7 @@ func TestBranchKeyOutsideGraphShowsHint(t *testing.T) {
 }
 
 func TestNotRepoKeepsPlaceholder(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
+	isolateConfig(t)
 	m := New(t.TempDir(), Options{})
 	m.w, m.h = 120, 30
 	if !strings.Contains(ansi.Strip(m.View()), "这里还不是 Git 仓库") {

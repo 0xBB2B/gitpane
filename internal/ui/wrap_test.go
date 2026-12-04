@@ -100,8 +100,7 @@ func TestToggleWrapKeepsTopLine(t *testing.T) {
 }
 
 func TestLayoutFileCompat(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
+	isolateConfig(t)
 	p := layoutFile()
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)

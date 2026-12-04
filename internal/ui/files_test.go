@@ -93,8 +93,7 @@ func newFilesModel(t *testing.T, withSecret bool) filesFixture {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("没有 git")
 	}
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
+	isolateConfig(t)
 	t.Setenv("SSH_TTY", "test")
 	dir := t.TempDir()
 	cmd := exec.Command("git", "init", "-q", "-b", "main")
@@ -1786,8 +1785,7 @@ func newFlatModel(t *testing.T, files map[string]string) filesFixture {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("没有 git")
 	}
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
+	isolateConfig(t)
 	t.Setenv("SSH_TTY", "test")
 	dir := t.TempDir()
 	if out, err := exec.Command("git", "-C", dir, "init", "-q", "-b", "main").CombinedOutput(); err != nil {
