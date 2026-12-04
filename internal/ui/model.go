@@ -172,12 +172,10 @@ func New(dir string, opts Options) Model {
 	if m.repo == nil && opts.Depth > 0 {
 		m.workspace, m.scanning = dir, true
 	}
-	m.files.inflight = m.repo != nil // 默认在文件页，Init 会发出首轮目录读取
 	return m
 }
 
 func (m Model) Init() tea.Cmd {
-	m.files.inflight = false // New 已预先标记首轮读取在途，这里要真正发出它
 	cmds := []tea.Cmd{m.refreshCmd(), tick()}
 	if m.scanning {
 		cmds = append(cmds, scanCmd(m.workspace, m.opts.Depth))

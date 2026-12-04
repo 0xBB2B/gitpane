@@ -135,8 +135,8 @@ func newWTFilesFixture(t *testing.T, single bool) wtFilesFixture {
 
 	m := New(main, Options{})
 	m.w, m.h = 120, 30
-	m.tab = tabFiles
 	m = drain(m, m.Init())
+	m = key(m, runes("3"))
 	m.worktrees, _ = m.repo.Worktrees()
 	// git 列出的是解析过符号链接的真实路径（macOS 临时目录在 /private 下），断言用它
 	main = m.worktrees[0].Path
@@ -696,11 +696,12 @@ func TestBrowseDirReadNotReissuedUntilResult(t *testing.T) {
 		name  string
 		start func(t *testing.T, f wtFilesFixture) (Model, []tea.Msg)
 	}{
-		{"启动", func(t *testing.T, f wtFilesFixture) (Model, []tea.Msg) {
+		{"按 3 进文件页", func(t *testing.T, f wtFilesFixture) (Model, []tea.Msg) {
 			m := New(f.main, Options{})
 			m.w, m.h = 120, 30
-			m.tab = tabFiles
-			return m, collect(m.Init())
+			pending := collect(m.Init())
+			nm, c := m.Update(runes("3"))
+			return nm.(Model), append(pending, collect(c)...)
 		}},
 		{"按 r 手动刷新", func(t *testing.T, f wtFilesFixture) (Model, []tea.Msg) {
 			nm, c := f.m.Update(runes("r"))

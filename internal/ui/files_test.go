@@ -131,8 +131,8 @@ func newFilesModel(t *testing.T, withSecret bool) filesFixture {
 	}
 	m := New(dir, Options{})
 	m.w, m.h = 120, 30
-	m.tab = tabFiles
 	m = drain(m, m.Init())
+	m = key(m, runes("3"))
 	return filesFixture{m: m, root: dir}
 }
 
@@ -1795,8 +1795,8 @@ func newFlatModel(t *testing.T, files map[string]string) filesFixture {
 	}
 	m := New(dir, Options{})
 	m.w, m.h = 120, 30
-	m.tab = tabFiles
 	m = drain(m, m.Init())
+	m = key(m, runes("3"))
 	return filesFixture{m: m, root: dir}
 }
 
@@ -1947,10 +1947,12 @@ func TestBrowseSwitchRepoWhileFirstReadPending(t *testing.T) {
 			f := newFlatModel(t, map[string]string{"old.txt": "x\n"})
 			m := New(f.root, Options{})
 			m.w, m.h = 120, 30
-			m.tab = tabFiles
 			oldPending := collect(m.Init())
+			nm, kc := m.Update(runes("3"))
+			m = nm.(Model)
+			oldPending = append(oldPending, collect(kc)...)
 			if countDirLists(oldPending) == 0 {
-				t.Fatal("测试前提：启动应发出目录读取")
+				t.Fatal("测试前提：按 3 进文件页应发出目录读取")
 			}
 
 			other := t.TempDir()
@@ -2656,6 +2658,46 @@ func TestHighlightTaskAbandonedWhenSwitchingToNonText(t *testing.T) {
 			pendingHighlight(m, cmd)
 			if got := runHighlight(t, pendBig); got.lines != nil {
 				t.Fatal("切到不需要高亮的详情后，旧高亮任务应提前放弃，lines 应为 nil")
+			}
+		})
+	}
+}
+
+func TestFilesTabLoadsRootWhenReachedFromGraphStart(t *testing.T) {
+	tests := []struct {
+		name string
+		keys []string
+	}{
+		{"启动后直接按 3", []string{"3"}},
+		{"先按 2 再按 3", []string{"2", "3"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := exec.LookPath("git"); err != nil {
+				t.Skip("没有 git")
+			}
+			isolateConfig(t)
+			t.Setenv("SSH_TTY", "test")
+			dir := t.TempDir()
+			if out, err := exec.Command("git", "-C", dir, "init", "-q", "-b", "main").CombinedOutput(); err != nil {
+				t.Fatalf("git init: %v\n%s", err, out)
+			}
+			putFile(t, dir, "readme.txt", []byte("x\n"))
+			putFile(t, dir, "docs/a.md", []byte("# a\n"))
+			m := New(dir, Options{})
+			m.w, m.h = 120, 30
+			m = drain(m, m.Init())
+			if m.tab != tabGraph {
+				t.Fatalf("启动应在图谱页，实际 %d", m.tab)
+			}
+			for _, k := range tt.keys {
+				m = key(m, runes(k))
+			}
+			if m.tab != tabFiles {
+				t.Fatalf("应在文件页，实际 %d", m.tab)
+			}
+			if rowIdx(m, "readme.txt") < 0 || rowIdx(m, "docs/") < 0 {
+				t.Fatalf("文件页应列出仓库根下的 readme.txt 和 docs/：\n%s", plainJoined(m))
 			}
 		})
 	}
