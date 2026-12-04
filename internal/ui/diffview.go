@@ -479,8 +479,14 @@ func renderDLine(l dline, w, digits int) string {
 		if l.syn == nil {
 			segs = append(segs, sg(expandTabs(l.text), fg(cText)))
 		} else {
+			used := textWidth(segs[0].s)
 			for _, s := range *l.syn {
-				segs = append(segs, sg(expandTabs(s.text), fg(synColor(s.role))))
+				if used > w {
+					break
+				}
+				sgm := sg(expandTabs(s.text), fg(synColor(s.role)))
+				segs = append(segs, sgm)
+				used += textWidth(sgm.s)
 			}
 		}
 		return paint(w, nil, segs...)

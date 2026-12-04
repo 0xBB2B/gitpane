@@ -157,8 +157,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.view.key != m.detailKey {
 			return m, nil // 过期结果
 		}
-		if cur := m.detail; cur.fc != nil && msg.view.fc != nil && *cur.fc == *msg.view.fc && len(cur.lines) > 0 && cur.lines[0].syn != nil {
-			return m, nil // 内容没变且已上色：留着，免得刷新时闪回纯文本
+		if cur := m.detail; cur.fc != nil && msg.view.fc != nil && cur.fc.Text == msg.view.fc.Text && len(cur.lines) > 0 && cur.lines[0].syn != nil {
+			if cur.fc.Size == msg.view.fc.Size && cur.fc.Truncated == msg.view.fc.Truncated {
+				cur.fc = msg.view.fc
+				m.detail = cur
+				return m, nil
+			}
+			view := msg.view // 文字没变且已上色：把旧颜色搬到新行上，免得刷新时闪回纯文本
+			view.lines = append([]dline(nil), view.lines...)
+			for i := 0; i < len(view.lines) && i < len(cur.lines) && view.lines[i].kind == dFileText && cur.lines[i].kind == dFileText; i++ {
+				view.lines[i].syn = cur.lines[i].syn
+			}
+			m.detail = view
+			m.clampOffset()
+			return m, nil
 		}
 		m.detail = msg.view
 		m.clampOffset()

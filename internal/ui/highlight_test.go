@@ -1,8 +1,11 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 const highlightGoSource = `package order
@@ -203,4 +206,193 @@ func TestHighlightLinesTruncatedTail(t *testing.T) {
 			t.Fatalf("应返回 nil：%+v", got)
 		}
 	})
+}
+
+func refreshHeld(m Model) (Model, []tea.Msg) {
+	nm, cmd := m.Update(tickMsg{})
+	return stepHeld(nm.(Model), cmd)
+}
+
+func openColoredBigGo(t *testing.T) (Model, filesFixture, []byte) {
+	t.Helper()
+	trueColor(t)
+	data := truncatedBigGo()
+	m, held, f := openRootFileHeld(t, "big.go", data, nil)
+	mustHeld(t, held)
+	m = feed(m, held)
+	if !hasRoleColor(t, m, "var v", "var", synKeyword) {
+		t.Fatal("前提：打开大文件并等高亮结果后应有语法色")
+	}
+	return m, f, data
+}
+
+func TestHighlightTruncatedFileAppendedKeepsColor(t *testing.T) {
+	m, f, data := openColoredBigGo(t)
+	oldSize := m.detail.fc.Size
+	putFile(t, f.root, "big.go", append(append([]byte{}, data...), "\nvar tail = 1\n"...))
+	m, held := refreshHeld(m)
+	m = feed(m, held)
+	if m.detail.fc == nil || m.detail.fc.Size == oldSize || !m.detail.fc.Truncated {
+		t.Fatalf("前提：刷新后应读到更大的、仍被截断的文件：%+v", m.detail.fc)
+	}
+	if !hasRoleColor(t, m, "var v", "var", synKeyword) {
+		t.Fatal("文件被追加写入、前 1 MB 不变，刷新后内容区应仍有语法色")
+	}
+}
+
+func TestHighlightChangedTextRecolors(t *testing.T) {
+	m, f, data := openColoredBigGo(t)
+	changed := append([]byte{}, data...)
+	copy(changed, "func Zed() {}")
+	putFile(t, f.root, "big.go", changed)
+	m, held := refreshHeld(m)
+	m = feed(m, held)
+	if !strings.Contains(paneText(m), "func Zed()") {
+		t.Fatalf("前提：刷新后应显示新内容：\n%s", paneText(m))
+	}
+	if !hasRoleColor(t, m, "func Zed", "func", synKeyword) {
+		t.Fatal("文字变了，新内容最终也应有语法色")
+	}
+}
+
+func jsonOneLine(size int) string {
+	var b strings.Builder
+	b.WriteString("[")
+	for b.Len() < size {
+		b.WriteString(`1,"ab",`)
+	}
+	b.WriteString("0]")
+	return b.String()
+}
+
+func longLineModel(t *testing.T, size int) Model {
+	t.Helper()
+	trueColor(t)
+	m, held, _ := openRootFileHeld(t, "one.json", []byte(jsonOneLine(size)), nil)
+	mustHeld(t, held)
+	m = feed(m, held)
+	m = key(m, runes("w"))
+	if m.wrap {
+		t.Fatal("前提：应已关闭自动换行")
+	}
+	return m
+}
+
+func TestHighlightLongLineRenderAllocsDoNotGrowWithLength(t *testing.T) {
+	small := longLineModel(t, 1<<10)
+	big := longLineModel(t, 900<<10)
+	for name, m := range map[string]Model{"1 KB": small, "900 KB": big} {
+		_, rows := detailPlain(m)
+		if !strings.HasSuffix(rows[0], "…") {
+			t.Fatalf("%s 一行：截断处应有省略号：%q", name, rows[0])
+		}
+		if !hasRoleColor(t, m, `[1,"ab"`, `"ab"`, synString) || !hasRoleColor(t, m, `[1,"ab"`, `1,"ab"`, synNumber) {
+			t.Fatalf("%s 一行：可见部分的字符串和数字应有各自的语法色", name)
+		}
+	}
+	allocs := func(m Model) float64 {
+		return testing.AllocsPerRun(5, func() { _ = m.View() })
+	}
+	a, b := allocs(small), allocs(big)
+	if b > a*3 {
+		t.Fatalf("渲染一屏的分配次数不应随行长增长：1 KB 一行 %.0f 次，900 KB 一行 %.0f 次", a, b)
+	}
+}
+
+func exactSizeGo(size int) []byte {
+	var b strings.Builder
+	for i := 0; b.Len() < size-1000; i++ {
+		fmt.Fprintf(&b, "var v%d = %d\n", i, i)
+	}
+	rem := size - b.Len()
+	for ; rem >= 160; rem -= 80 {
+		b.WriteString("// " + strings.Repeat("x", 76) + "\n")
+	}
+	b.WriteString("//" + strings.Repeat("x", rem-2))
+	return []byte(b.String())
+}
+
+func lastNote(m Model) string {
+	m.detailOff = 1 << 30
+	m.clampOffset()
+	_, rows := detailPlain(m)
+	return rows[len(rows)-1]
+}
+
+func requireKeywordColor(t *testing.T, m Model, msg string) {
+	t.Helper()
+	if !hasRoleColor(t, m, "var v", "var", synKeyword) {
+		t.Fatal(msg)
+	}
+}
+
+func openColoredGo(t *testing.T, data []byte) (Model, filesFixture) {
+	t.Helper()
+	trueColor(t)
+	m, held, f := openRootFileHeld(t, "big.go", data, nil)
+	mustHeld(t, held)
+	m = feed(m, held)
+	requireKeywordColor(t, m, "前提：打开文件并等高亮结果后应有语法色")
+	return m, f
+}
+
+func truncNote(size int) string {
+	return fmt.Sprintf("   文件有 %.1f MB，只显示了前 1 MB", float64(size)/(1<<20))
+}
+
+func TestHighlightTruncatedAppendedUpdatesNoteSize(t *testing.T) {
+	m, f, data := openColoredBigGo(t)
+	if got := lastNote(m); got != truncNote(len(data)) {
+		t.Fatalf("前提：打开时提示应写明实际大小 %q，实际 %q", truncNote(len(data)), got)
+	}
+	grown := append(append([]byte{}, data...), strings.Repeat("var tail = 1\n", 46000)...)
+	putFile(t, f.root, "big.go", grown)
+	m, held := refreshHeld(m)
+	m = feed(m, held)
+	requireKeywordColor(t, m, "追加写入、前 1 MB 不变，语法色应保留")
+	want := truncNote(len(grown))
+	if want == truncNote(len(data)) {
+		t.Fatal("前提：追加后显示的大小应与原来不同")
+	}
+	if got := lastNote(m); got != want {
+		t.Fatalf("提示里的大小应更新为新的实际大小：\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestHighlightExactlyOneMiBNoNoteThenAppendedShowsNote(t *testing.T) {
+	data := exactSizeGo(1 << 20)
+	m, f := openColoredGo(t, data)
+	if strings.Contains(paneText(m), "只显示了前 1 MB") || strings.Contains(lastNote(m), "只显示了前") {
+		t.Fatal("正好 1 MiB 没有被截断，不应有提示行")
+	}
+	putFile(t, f.root, "big.go", append(append([]byte{}, data...), "\nvar tail = 1\n"...))
+	m, held := refreshHeld(m)
+	m = feed(m, held)
+	requireKeywordColor(t, m, "追加后变成截断，前 1 MB 不变，语法色应保留")
+	if got := lastNote(m); !strings.HasSuffix(got, "只显示了前 1 MB") || !strings.Contains(got, "文件有 ") {
+		t.Fatalf("变成截断后末尾应出现提示行：%q", got)
+	}
+}
+
+func TestHighlightTruncatedShrunkToSameTextRemovesNote(t *testing.T) {
+	cut := exactSizeGo(1 << 20)
+	data := append(append([]byte{}, cut...), "\nvar tail = 1\n"...)
+	m, f := openColoredGo(t, data)
+	if !strings.HasSuffix(lastNote(m), "只显示了前 1 MB") {
+		t.Fatal("前提：打开时应有截断提示")
+	}
+	before := m.detail.fc.Text
+	putFile(t, f.root, "big.go", cut)
+	m, held := refreshHeld(m)
+	m = feed(m, held)
+	if m.detail.fc == nil || m.detail.fc.Truncated {
+		t.Fatalf("前提：刷新后应读到未截断的文件：%+v", m.detail.fc)
+	}
+	if m.detail.fc.Text != before {
+		t.Fatal("前提：缩短前后显示的文字应完全相同")
+	}
+	requireKeywordColor(t, m, "显示的文字没变，语法色应保留")
+	if strings.Contains(paneText(m), "只显示了前") || strings.Contains(lastNote(m), "只显示了前") {
+		t.Fatal("文件缩短到不再截断，提示行应消失")
+	}
 }

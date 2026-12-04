@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -467,6 +468,64 @@ func TestHelpMouseKeyNamesAndDescriptions(t *testing.T) {
 				if got := rows[n-1].key; got != want {
 					t.Fatalf("鼠标组第 %d 项按键名应是 %q，实际 %q", n, want, got)
 				}
+			}
+		})
+	}
+}
+
+func tabBarRaw(m Model) string { return strings.Split(m.View(), "\n")[1] }
+
+func bgParams(c lipgloss.TerminalColor) string {
+	return strings.SplitN(perChar(lipgloss.NewStyle().Background(c).Render("x"))[0], "=", 2)[1]
+}
+
+func TestTabBarActiveTabStyle(t *testing.T) {
+	trueColor(t)
+	f := newFilesModel(t, false)
+	labels := map[string]string{"1": "图谱", "2": "变更", "3": "文件"}
+	for k, active := range labels {
+		t.Run(active, func(t *testing.T) {
+			m := key(f.m, runes(k))
+			bar := tabBarRaw(m)
+			for _, name := range labels {
+				got := styleAt(t, bar, name)
+				if name != active {
+					if hasParams(got, "1") || strings.Contains(got, "48;") || hasParams(got, colorParams(cAccent)) {
+						t.Errorf("非当前标签 %q 不应有粗体、底色或蓝色：%q", name, got)
+					}
+					continue
+				}
+				for _, want := range []string{colorParams(cAccent), bgParams(cSurface), "1"} {
+					if !hasParams(got, want) {
+						t.Errorf("当前标签 %q 应是蓝色粗体带底色，缺 %q：%q", name, want, got)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestTabBarInactiveTabMutedAndChangeCountYellow(t *testing.T) {
+	trueColor(t)
+	f := newFilesModel(t, false)
+	labels := map[string]string{"1": "图谱", "2": "变更", "3": "文件"}
+	for k, active := range labels {
+		t.Run(active, func(t *testing.T) {
+			bar := tabBarRaw(key(f.m, runes(k)))
+			for _, name := range labels {
+				if name == active {
+					continue
+				}
+				if got := styleAt(t, bar, name); !hasParams(got, colorParams(cMuted)) {
+					t.Errorf("非当前标签 %q 应是 muted 灰色，缺 %q：%q", name, colorParams(cMuted), got)
+				}
+			}
+			m := regexp.MustCompile(`变更 (\d+)`).FindStringSubmatch(ansi.Strip(bar))
+			if m == nil {
+				t.Fatalf("前提：标签栏应显示变更数量：%q", ansi.Strip(bar))
+			}
+			if got := styleAt(t, bar, m[1]); !hasParams(got, colorParams(cYellow)) {
+				t.Errorf("变更数量 %s 应是黄色，缺 %q：%q", m[1], colorParams(cYellow), got)
 			}
 		})
 	}

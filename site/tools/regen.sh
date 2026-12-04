@@ -7,7 +7,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 python3 "$HERE/render_png.py" --find-chrome
 TMP=$(mktemp -d)
-trap 'tmux -L ws kill-server 2>/dev/null || true; tmux -L wp kill-server 2>/dev/null || true; rm -rf "$TMP"' EXIT
+trap 'rm -rf "$TMP"' EXIT
 
 cd "$ROOT"
 go build -o "$TMP/gitpane" .

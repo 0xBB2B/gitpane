@@ -3,13 +3,14 @@
 set -e
 OUT=${1:-}
 [ -n "$OUT" ] || { echo "用法: mkdemo.sh <目标目录>" >&2; exit 1; }
+case $OUT in /*) ;; *) OUT=$PWD/$OUT ;; esac
 if [ -e "$OUT" ] && [ -n "$(ls -A "$OUT" 2>/dev/null)" ]; then echo "目标目录非空，拒绝执行: $OUT" >&2; exit 1; fi
 if [ -e "$OUT.origin.git" ]; then echo "远端目录已存在，拒绝执行: $OUT.origin.git" >&2; exit 1; fi
 mkdir -p "$OUT"; cd "$OUT"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 git init -q -b main
 git config user.name Mika; git config user.email mika@example.com; git config commit.gpgsign false
-when(){ date -v-"${1% *}"d +%Y-%m-%dT"${1#* }":00; }
+when(){ python3 -c 'import sys,datetime as d;n,t=sys.argv[1].split();print((d.datetime.now()-d.timedelta(days=int(n))).strftime("%Y-%m-%dT")+t+":00")' "$1"; }
 c(){ # c 天数 作者 消息
   export GIT_AUTHOR_DATE=$(when "$1") GIT_COMMITTER_DATE=$(when "$1") GIT_AUTHOR_NAME=$2 GIT_COMMITTER_NAME=$2
   git add -A; git commit -q -m "$3"; }
@@ -99,7 +100,7 @@ X
 c "30 10:00" Ren "feat(payment): charge orders"
 
 git switch -q main
-sed -i '' 's/o := Order{ID: r.PathValue("id")}/o := Order{ID: r.PathValue("id"), Status: "created"}/' internal/order/order.go
+sed -i.bak 's/o := Order{ID: r.PathValue("id")}/o := Order{ID: r.PathValue("id"), Status: "created"}/' internal/order/order.go && rm internal/order/order.go.bak
 c "29 11:00" Mika "fix(order): default status to created"
 
 git switch -q feature/payment
@@ -128,7 +129,7 @@ X
 c "28 10:00" Sora "feat(cart): cart model"
 
 git switch -q feature/payment
-sed -i '' 's|^	return nil$|	return nil // TODO: call gateway|' internal/payment/payment.go
+sed -i.bak 's|^	return nil$|	return nil // TODO: call gateway|' internal/payment/payment.go && rm internal/payment/payment.go.bak
 c "28 15:01" Ren "fix(payment): note gateway call"
 
 git switch -q main
@@ -161,14 +162,14 @@ X
 c "22 11:00" Sora "feat(search): paginate results"
 
 git switch -q main
-sed -i '' 's|ListenAndServe(":8080", mux)|ListenAndServe(addr(), mux)|' cmd/server/main.go
+sed -i.bak 's|ListenAndServe(":8080", mux)|ListenAndServe(addr(), mux)|' cmd/server/main.go && rm cmd/server/main.go.bak
 c "22 12:00" Mika "chore: move listen address to env"
 
 git init -q --bare "$OUT.origin.git"
 git remote add origin "$OUT.origin.git"
 git push -q -u origin main; git push -q origin feature/search
 
-sed -i '' 's|		return ErrDeclined|		return ErrDeclined // retried by caller|' internal/payment/payment.go
+sed -i.bak 's|		return ErrDeclined|		return ErrDeclined // retried by caller|' internal/payment/payment.go && rm internal/payment/payment.go.bak
 c "21 10:00" Ren "feat(payment): retry declined charges"
 
 # 工作区：3 个已暂存、3 个未暂存
@@ -195,9 +196,9 @@ func Refund(orderID string, cents int64) error {
 }
 X
 git add internal/order/order.go internal/payment/refund.go
-sed -i '' 's|	order.Register(mux)|	order.Register(mux)\
+sed -i.bak 's|	order.Register(mux)|	order.Register(mux)\
 	mux.HandleFunc("POST /payment/webhook", payment.Webhook)\
-	log.Println("listening on", addr())|' cmd/server/main.go
+	log.Println("listening on", addr())|' cmd/server/main.go && rm cmd/server/main.go.bak
 echo "- \`POST /payment/webhook\`" >> README.md
 w internal/order/order_test.go <<'X'
 package order

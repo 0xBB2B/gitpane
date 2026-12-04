@@ -6,6 +6,7 @@
 """
 import glob
 import os
+import pathlib
 import struct
 import zlib
 import subprocess
@@ -59,7 +60,7 @@ def crop_top(path, height):
 SHOTS = {"graph": (128, 30), "changes": (128, 30), "picker": (100, 17)}
 FONT = 14
 MARGIN = 28
-css = "file://" + os.path.join(ROOT, "site/style.css")
+css = pathlib.Path(ROOT, "site/style.css").resolve().as_uri()
 work = os.path.join(SRC, "html")
 os.makedirs(work, exist_ok=True)
 
@@ -95,7 +96,7 @@ body {{ padding: {MARGIN}px; }}
         subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--hide-scrollbars",
                         "--allow-file-access-from-files", "--force-device-scale-factor=2",
                         "--default-background-color=00000000", f"--window-size={W},{H + 200}",
-                        f"--screenshot={png}", "file://" + html_path],
+                        f"--screenshot={png}", pathlib.Path(html_path).resolve().as_uri()],
                        check=True, capture_output=True)
         crop_top(png, H * 2)
         print(png)

@@ -119,7 +119,7 @@ def parse(text):
     for line in text.split("\n")[:ROWS]:
         row = [(" ", St()) for _ in range(COLS)]
         x, i = 0, 0
-        while i < len(line) and x < COLS:
+        while i < len(line):
             m = SGR.match(line, i)
             if m:
                 sgr(st, m.group(1))
