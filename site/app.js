@@ -236,9 +236,10 @@
       if (k === "Escape" || k === "Enter" || k === "q") next = "graphf";
     } else if (screen === "switch") {
       if (k === "Escape" || k === "q" || k === "b") next = "back";
-    } else if (k === "1") next = "changes";
-    else if (k === "2") next = screen === "changes" ? "graph" : screen;
-    else if (k === "b" && screen !== "changes") next = "switch"; // 切换分支只在图谱页
+    } else if (k === "1") next = screen === "files" || screen === "changes" ? "graph" : screen;
+    else if (k === "2") next = "changes";
+    else if (k === "3") next = "files";
+    else if (k === "b" && (screen === "graph" || screen === "graphf")) next = "switch"; // 切换分支只在图谱页
     if (next) {
       e.preventDefault();
       go(next, true);
