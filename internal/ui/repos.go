@@ -130,7 +130,7 @@ func (m *Model) switchRepo(i int) tea.Cmd {
 	m.detail, m.detailKey, m.detailOff = detailView{}, "", 0
 	m.collapsed, m.fileFold = map[string]bool{}, map[string]bool{}
 	m.committing, m.picking, m.confirmKey = false, false, ""
-	m.input.Blur()
+	m.endTag()
 	m.setMsg(lvOK, i18n.Tf("已打开 %s", m.repos[i].rel))
 	return m.refreshCmd()
 }

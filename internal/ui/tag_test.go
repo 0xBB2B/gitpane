@@ -157,3 +157,157 @@ func TestNoRemote_TagAndPushKeepsLocalTag(t *testing.T) {
 		t.Fatal("标签应该已在本地创建")
 	}
 }
+
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+const commitPlaceholder = "写点什么…  回车提交 · Esc 取消"
+
+func TestTagInputClosedWhenSwitchingRepo(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("没有 git")
+	}
+	isolateConfig(t)
+	root, err := filepath.EvalSymlinks(t.TempDir()) // macOS 临时目录在 /private 下，不解析的话仓库相对路径会变成绝对路径
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirs := map[string]string{}
+	for _, name := range []string{"alpha", "beta"} {
+		dir := filepath.Join(root, name)
+		if out, err := exec.Command("git", "init", "-q", "-b", "main", dir).CombinedOutput(); err != nil {
+			t.Fatalf("git init: %v\n%s", err, out)
+		}
+		gitIn(t, dir, "config", "user.name", "t")
+		gitIn(t, dir, "config", "user.email", "t@t")
+		gitIn(t, dir, "commit", "-q", "--allow-empty", "-m", "one")
+		dirs[name] = dir
+	}
+	m := New(root, Options{Depth: 2})
+	m.w, m.h = 120, 30
+	m = drain(m, m.Init())
+	m = key(m, enter())
+	if m.repo == nil || filepath.Base(m.repo.Root) != "alpha" {
+		t.Fatalf("测试前提：应先打开 alpha：%+v", m.repo)
+	}
+	m = key(m, runes("1"))
+	m = key(m, runes("T"))
+	if !m.tagging {
+		t.Fatal("测试前提：图谱页选中提交按 T 应打开打标签输入框")
+	}
+
+	b, ok := m.headerRepoButton()
+	if !ok {
+		t.Fatal("测试前提：头部应有仓库名按钮")
+	}
+	m = click(m, b.x0+1, m.geom().headerY, tea.MouseButtonLeft)
+	if !m.repoPicking {
+		t.Fatal("测试前提：点仓库名应打开选择仓库面板")
+	}
+	m = click(m, 5, 3, tea.MouseButtonLeft) // 第二行：beta
+	if m.repo == nil || filepath.Base(m.repo.Root) != "beta" {
+		t.Fatalf("测试前提：应切换到 beta：%+v", m.repo)
+	}
+
+	if m.tagging {
+		t.Fatal("切换仓库后打标签输入框应关闭")
+	}
+	status := ansi.Strip(m.viewStatus())
+	if strings.Contains(status, "标签") {
+		t.Fatalf("状态栏不应再显示打标签输入框：%q", status)
+	}
+	if !strings.Contains(status, "已打开") {
+		t.Fatalf("状态栏应显示「已打开 …」：%q", status)
+	}
+	m = key(m, runes("2"))
+	if m.tab != tabChanges {
+		t.Fatalf("按 2 应切到变更页，实际 tab=%d", m.tab)
+	}
+	m = key(m, enter())
+	for name, dir := range dirs {
+		if out := strings.TrimSpace(gitIn(t, dir, "tag", "--list")); out != "" {
+			t.Fatalf("%s 不应有新标签：%q", name, out)
+		}
+	}
+
+	putFile(t, dirs["beta"], "new.txt", []byte("x\n"))
+	gitIn(t, dirs["beta"], "add", "new.txt")
+	m = refresh(m)
+	m = key(m, runes("c"))
+	if !m.committing {
+		t.Fatalf("按 c 应打开提交输入框：msg=%q", m.msg)
+	}
+	if m.input.Placeholder != commitPlaceholder {
+		t.Fatalf("提交输入框的占位文字应是提交提示，实际 %q", m.input.Placeholder)
+	}
+}
+
+func TestTagInputClosedWhenSwitchingWorktree(t *testing.T) {
+	f := newWTFilesFixture(t, false)
+	m := f.m
+	gitIn(t, f.main, "config", "user.name", "t")
+	gitIn(t, f.main, "config", "user.email", "t@t")
+	m = key(m, runes("1"))
+	m = key(m, runes("T"))
+	if !m.tagging {
+		t.Fatal("测试前提：图谱页选中提交按 T 应打开打标签输入框")
+	}
+
+	// 打标签时输入框吃掉键盘，只能用鼠标：先点「变更」标签页，再点「工作区」按钮
+	line := viewLine(m, 1)
+	m = click(m, textWidth(line[:strings.Index(line, "变更")])+1, 1, tea.MouseButtonLeft)
+	if m.tab != tabChanges {
+		t.Fatalf("测试前提：点标签栏应切到变更页，实际 tab=%d", m.tab)
+	}
+	line = viewLine(m, 1)
+	idx := strings.Index(line, "工作区：")
+	if idx < 0 {
+		t.Fatalf("测试前提：变更页标签栏应有工作区按钮：%q", line)
+	}
+	m = click(m, textWidth(line[:idx])+1, 1, tea.MouseButtonLeft)
+	if !m.wtPicking {
+		t.Fatal("测试前提：点按钮应打开工作区面板")
+	}
+	m = click(m, 5, 3, tea.MouseButtonLeft) // 第二行：app-feat
+	if !samePath(m.repo.Root, f.feat) {
+		t.Fatalf("测试前提：应切到 app-feat：%s", m.repo.Root)
+	}
+
+	if m.tagging {
+		t.Fatal("切换工作区后打标签输入框应关闭")
+	}
+	if status := ansi.Strip(m.viewStatus()); strings.Contains(status, "标签") {
+		t.Fatalf("状态栏不应再显示打标签输入框：%q", status)
+	}
+	m = key(m, runes("3"))
+	if m.tab != tabFiles {
+		t.Fatalf("按 3 应切到文件页，实际 tab=%d", m.tab)
+	}
+	m = key(m, enter())
+	for _, dir := range []string{f.main, f.feat} {
+		if out := strings.TrimSpace(gitIn(t, dir, "tag", "--list")); out != "" {
+			t.Fatalf("%s 不应有新标签：%q", dir, out)
+		}
+	}
+
+	putFile(t, f.feat, "new.txt", []byte("x\n"))
+	gitIn(t, f.feat, "add", "new.txt")
+	m = refresh(m)
+	m = key(m, runes("2"))
+	m = key(m, runes("c"))
+	if !m.committing {
+		t.Fatalf("按 c 应打开提交输入框：msg=%q", m.msg)
+	}
+	if m.input.Placeholder != commitPlaceholder {
+		t.Fatalf("提交输入框的占位文字应是提交提示，实际 %q", m.input.Placeholder)
+	}
+}
