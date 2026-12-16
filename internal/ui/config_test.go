@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -134,14 +135,14 @@ func cfgClickText(t *testing.T, m Model, y int, label string) Model {
 	return click(m, ansi.StringWidth(line[:i])+1, y, tea.MouseButtonLeft)
 }
 
-func cfgType(m Model, s string) Model { return key(m, runes(s)) }
-
-func cfgClear(m Model, n int) Model {
-	for i := 0; i < n; i++ {
-		m = key(m, tea.KeyMsg{Type: tea.KeyBackspace})
-	}
-	return m
+func cfgNoCmd(m Model, msg tea.Msg) Model {
+	nm, _ := m.Update(msg)
+	return nm.(Model)
 }
+
+func cfgType(m Model, s string) Model { return cfgNoCmd(m, runes(s)) }
+
+func cfgClear(m Model) Model { return cfgNoCmd(m, tea.KeyMsg{Type: tea.KeyCtrlU}) }
 
 func cfgDown(m Model, n int) Model {
 	for i := 0; i < n; i++ {
@@ -628,7 +629,7 @@ func TestConfigClearDeletesLayer(t *testing.T) {
 			}
 			m = cfgDown(cfgOpen(t, m), tt.downs)
 			m = key(m, enter())
-			m = cfgClear(m, 10)
+			m = cfgClear(m)
 			if !strings.Contains(ansi.Strip(m.View()), tt.hint) {
 				t.Fatalf("清空后应提示 %q：\n%s", tt.hint, ansi.Strip(m.View()))
 			}
@@ -648,7 +649,7 @@ func TestConfigClearKeepsOtherLayer(t *testing.T) {
 	cfgGit(t, dir, "config", "--local", "user.name", "Lena")
 	cfgGit(t, dir, "config", "--global", "user.name", "Gina")
 	m = key(cfgOpen(t, m), enter())
-	m = key(cfgClear(m, 10), enter())
+	m = key(cfgClear(m), enter())
 	if got, _ := cfgGit(t, dir, "config", "--global", "user.name"); got != "Gina" {
 		t.Fatalf("全局值应保持，实际 %q", got)
 	}
@@ -1078,5 +1079,558 @@ func TestConfigStaleLoadDoesNotOverrideNewer(t *testing.T) {
 	view := ansi.Strip(m.View())
 	if !strings.Contains(view, "fresh-y") || strings.Contains(view, "stale-x") {
 		t.Fatalf("应显示后一次读取的结果：\n%s", view)
+	}
+}
+
+func cfgCommit(t *testing.T, dir string) {
+	t.Helper()
+	cfgGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init")
+}
+
+func newCfgRemoteRepo(t *testing.T, remotes ...string) (Model, string) {
+	t.Helper()
+	m, dir := newCfgRepo(t, remotes...)
+	cfgCommit(t, dir)
+	return m, dir
+}
+
+func cfgRemotes(t *testing.T, dir string) string {
+	t.Helper()
+	out, _ := cfgGit(t, dir, "remote")
+	return out
+}
+
+func cfgView(m Model) string { return ansi.Strip(m.View()) }
+
+func cfgEsc(m Model) Model { return key(m, tea.KeyMsg{Type: tea.KeyEsc}) }
+
+func TestConfigRemoteNoRemoteRowIgnoresX(t *testing.T) {
+	m, dir := newCfgRepo(t)
+	m = cfgDown(cfgOpen(t, m), 6)
+	before := cfgView(m)
+	m = key(m, runes("x"))
+	if got := cfgView(m); got != before || strings.Contains(got, "再按一次") {
+		t.Fatalf("没有远程时按 x 画面应不变：\n%s", got)
+	}
+	if cfgRemotes(t, dir) != "" {
+		t.Fatal("不应有远程")
+	}
+}
+
+func TestConfigRemoteAddStepOne(t *testing.T) {
+	tests := []struct {
+		name    string
+		remotes []string
+		click   bool
+		inLast  []string
+		notLast []string
+	}{
+		{"无 origin 预填", nil, false, []string{"新增远程 · 名字", "origin"}, nil},
+		{"点按钮进入", nil, true, []string{"新增远程 · 名字", "origin"}, nil},
+		{"已有 origin 留空并提示", []string{"origin=https://h/o.git"}, false, []string{"新增远程 · 名字", "给远程起个名字，比如 upstream"}, []string{"origin"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, _ := newCfgRemoteRepo(t, tt.remotes...)
+			m = cfgOpen(t, m)
+			if tt.click {
+				m = cfgClickText(t, m, m.h-2, "+ 新增远程")
+			} else {
+				m = key(m, runes("a"))
+			}
+			if !strings.Contains(cfgLine(t, m, 1), "新增远程 · 第 1 步（共 2 步）：名字 · 回车下一步 · Esc 取消") {
+				t.Fatalf("第 2 行提示不对：%q", cfgLine(t, m, 1))
+			}
+			btn, last := cfgLine(t, m, m.h-2), cfgLine(t, m, m.h-1)
+			if !strings.Contains(btn, "✓ 下一步") || !strings.Contains(btn, "取消") {
+				t.Fatalf("按钮不对：%q", btn)
+			}
+			for _, w := range tt.inLast {
+				if !strings.Contains(last, w) {
+					t.Fatalf("输入行应含 %q：%q", w, last)
+				}
+			}
+			for _, w := range tt.notLast {
+				if strings.Contains(last, w) {
+					t.Fatalf("输入行不应含 %q：%q", w, last)
+				}
+			}
+		})
+	}
+}
+
+func TestConfigRemoteAddStepTwoAndSuccess(t *testing.T) {
+	m, dir := newCfgRemoteRepo(t)
+	m = cfgOpen(t, m)
+	m = key(key(m, runes("a")), enter())
+	last := cfgLine(t, m, m.h-1)
+	if !strings.Contains(last, "新增远程 origin · 地址") || !strings.Contains(last, "比如 git@…") {
+		t.Fatalf("第 2 步输入行不对：%q", last)
+	}
+	btn := cfgLine(t, m, m.h-2)
+	if !strings.Contains(btn, "✓ 新增远程") || !strings.Contains(btn, "取消") {
+		t.Fatalf("第 2 步按钮不对：%q", btn)
+	}
+	m = key(cfgType(m, "https://h/o.git"), enter())
+	if !strings.Contains(cfgLine(t, m, m.h-1), "已新增远程 origin") {
+		t.Fatalf("消息不对：%q", cfgLine(t, m, m.h-1))
+	}
+	if got, _ := cfgGit(t, dir, "remote", "get-url", "origin"); got != "https://h/o.git" {
+		t.Fatalf("origin 地址应已写入，实际 %q", got)
+	}
+	if !strings.Contains(cfgLine(t, m, 0), "1 个远程") {
+		t.Fatalf("第 1 行应变「1 个远程」：%q", cfgLine(t, m, 0))
+	}
+	m = key(m, enter())
+	if !strings.Contains(cfgView(m), "origin · 地址") {
+		t.Fatalf("光标应停在新远程上：\n%s", cfgView(m))
+	}
+}
+
+func TestConfigRemoteAddSecondRemoteUpdatesCount(t *testing.T) {
+	m, _ := newCfgRemoteRepo(t, "origin=https://h/o.git")
+	m = key(cfgOpen(t, m), runes("a"))
+	m = cfgType(m, "upstream")
+	m = key(m, enter())
+	m = key(cfgType(m, "https://h/u.git"), enter())
+	if !strings.Contains(cfgLine(t, m, 0), "2 个远程") || !strings.Contains(cfgView(m), "https://h/u.git") {
+		t.Fatalf("应显示 2 个远程和新地址：\n%s", cfgView(m))
+	}
+	if m = key(m, enter()); !strings.Contains(cfgView(m), "upstream · 地址") {
+		t.Fatalf("光标应停在新远程 upstream：\n%s", cfgView(m))
+	}
+}
+
+func TestConfigRemoteAddGitErrorKeepsInput(t *testing.T) {
+	t.Setenv("LC_ALL", "C")
+	m, dir := newCfgRemoteRepo(t)
+	m = key(cfgOpen(t, m), runes("a"))
+	m = cfgType(cfgClear(m), "bad name")
+	m = key(m, enter())
+	m = key(cfgType(m, "https://h/b.git"), enter())
+	last := cfgLine(t, m, m.h-1)
+	if !strings.Contains(last, "新增远程 · 名字") || !strings.Contains(last, "bad name") || !strings.Contains(last, "✗ fatal: 'bad name' is not a valid remote name") {
+		t.Fatalf("应回到第 1 步，保留名字并显示 git 报错：%q", last)
+	}
+	if cfgRemotes(t, dir) != "" {
+		t.Fatal("不应新增远程")
+	}
+	m = key(m, enter())
+	if !strings.Contains(cfgLine(t, m, m.h-1), "https://h/b.git") {
+		t.Fatalf("进第 2 步时地址应仍保留：%q", cfgLine(t, m, m.h-1))
+	}
+}
+
+func TestConfigRemoteAddEmptyInputs(t *testing.T) {
+	t.Run("名字为空", func(t *testing.T) {
+		m, dir := newCfgRemoteRepo(t)
+		m = key(cfgOpen(t, m), runes("a"))
+		m = key(cfgClear(m), enter())
+		last := cfgLine(t, m, m.h-1)
+		if !strings.Contains(last, "新增远程 · 名字") || !strings.Contains(last, "✗ 名字不能为空") {
+			t.Fatalf("应停在第 1 步并提示：%q", last)
+		}
+		if cfgRemotes(t, dir) != "" {
+			t.Fatal("不应新增远程")
+		}
+	})
+	t.Run("地址为空", func(t *testing.T) {
+		m, dir := newCfgRemoteRepo(t)
+		m = key(key(cfgOpen(t, m), runes("a")), enter())
+		m = key(m, enter())
+		last := cfgLine(t, m, m.h-1)
+		if !strings.Contains(last, "新增远程 origin · 地址") || !strings.Contains(last, "✗ 地址不能为空") {
+			t.Fatalf("应停在第 2 步并提示：%q", last)
+		}
+		if cfgRemotes(t, dir) != "" {
+			t.Fatal("不应新增远程")
+		}
+	})
+}
+
+func TestConfigRemoteAddCancel(t *testing.T) {
+	cancels := map[string]func(t *testing.T, m Model) Model{
+		"Esc": func(t *testing.T, m Model) Model { return cfgEsc(m) },
+		"点取消": func(t *testing.T, m Model) Model { return cfgClickText(t, m, m.h-2, "取消") },
+	}
+	for name, do := range cancels {
+		for _, step := range []int{1, 2} {
+			t.Run(fmt.Sprintf("%s/第%d步", name, step), func(t *testing.T) {
+				m, dir := newCfgRemoteRepo(t)
+				m = key(cfgOpen(t, m), runes("a"))
+				if step == 2 {
+					m = cfgType(key(m, enter()), "https://h/x.git")
+				}
+				if want := []string{"✓ 下一步", "✓ 新增远程"}[step-1]; !strings.Contains(cfgLine(t, m, m.h-2), want) {
+					t.Fatalf("应处于第 %d 步（按钮含 %q）：%q", step, want, cfgLine(t, m, m.h-2))
+				}
+				m = do(t, m)
+				v := cfgView(m)
+				if strings.Contains(v, "✓ 下一步") || strings.Contains(v, "✓ 新增远程") || !strings.Contains(v, "git 配置") {
+					t.Fatalf("应回到列表：\n%s", v)
+				}
+				if cfgRemotes(t, dir) != "" {
+					t.Fatal("取消不应新增远程")
+				}
+			})
+		}
+	}
+}
+
+func TestConfigRemoteEditAddress(t *testing.T) {
+	const old = "https://u:tok@example.com/r.git"
+	t.Run("显示并预填原样地址", func(t *testing.T) {
+		m, _ := newCfgRemoteRepo(t, "origin="+old)
+		m = cfgDown(cfgOpen(t, m), 4)
+		if !strings.Contains(cfgView(m), old) {
+			t.Fatalf("地址应原样显示：\n%s", cfgView(m))
+		}
+		m = key(m, enter())
+		last, btn := cfgLine(t, m, m.h-1), cfgLine(t, m, m.h-2)
+		if !strings.Contains(last, "origin · 地址") || !strings.Contains(last, old) || !strings.Contains(btn, "✓ 保存地址") || !strings.Contains(btn, "取消") {
+			t.Fatalf("改地址界面不对：%q / %q", last, btn)
+		}
+	})
+	for _, byClick := range []bool{false, true} {
+		t.Run(fmt.Sprintf("保存 点按钮进入=%v", byClick), func(t *testing.T) {
+			m, dir := newCfgRemoteRepo(t, "origin="+old)
+			m = cfgDown(cfgOpen(t, m), 4)
+			if byClick {
+				m = cfgClickText(t, m, m.h-2, "✎ 修改")
+			} else {
+				m = key(m, enter())
+			}
+			m = cfgType(cfgClear(m), "https://new/r.git")
+			m = key(m, enter())
+			if !strings.Contains(cfgLine(t, m, m.h-1), "已修改远程 origin 的地址") {
+				t.Fatalf("消息不对：%q", cfgLine(t, m, m.h-1))
+			}
+			if got, _ := cfgGit(t, dir, "remote", "get-url", "origin"); got != "https://new/r.git" {
+				t.Fatalf("地址应已更新，实际 %q", got)
+			}
+			if !strings.Contains(cfgView(m), "https://new/r.git") || strings.Contains(cfgView(m), "✓ 保存地址") {
+				t.Fatalf("应回列表并显示新地址：\n%s", cfgView(m))
+			}
+		})
+	}
+	t.Run("清空不保存", func(t *testing.T) {
+		m, dir := newCfgRemoteRepo(t, "origin="+old)
+		m = key(cfgDown(cfgOpen(t, m), 4), enter())
+		m = key(cfgClear(m), enter())
+		if !strings.Contains(cfgLine(t, m, m.h-1), "✗ 地址不能为空，要删除远程请按 x") || !strings.Contains(cfgView(m), "✓ 保存地址") {
+			t.Fatalf("应提示并仍在输入状态：\n%s", cfgView(m))
+		}
+		if got, _ := cfgGit(t, dir, "remote", "get-url", "origin"); got != old {
+			t.Fatalf("地址应不变，实际 %q", got)
+		}
+	})
+	t.Run("git 报错", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("目录权限在 Windows 和 root 下不生效")
+		}
+		m, dir := newCfgRemoteRepo(t, "origin="+old)
+		m = key(cfgDown(cfgOpen(t, m), 4), enter())
+		m = cfgType(m, "x")
+		gitDir := filepath.Join(dir, ".git")
+		if err := os.Chmod(gitDir, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(gitDir, 0o755) })
+		m = key(m, enter())
+		if !strings.Contains(cfgLine(t, m, m.h-1), "could not lock config file") {
+			t.Fatalf("最后一行应显示 git 报错：%q", cfgLine(t, m, m.h-1))
+		}
+		_ = os.Chmod(gitDir, 0o755)
+		if got, _ := cfgGit(t, dir, "remote", "get-url", "origin"); got != old {
+			t.Fatalf("地址应不变，实际 %q", got)
+		}
+	})
+}
+
+const confirmUpstream = "再按一次 x / 点「删除远程」确认删除 upstream（连同它的远程跟踪分支）"
+
+func newCfgTwoRemotes(t *testing.T) (Model, string) {
+	t.Helper()
+	m, dir := newCfgRemoteRepo(t, "origin=https://h/o.git", "upstream=https://h/u.git")
+	cfgGit(t, dir, "update-ref", "refs/remotes/upstream/main", "HEAD")
+	return cfgDown(cfgOpen(t, m), 5), dir
+}
+
+func TestConfigRemoteDelete(t *testing.T) {
+	t.Run("按两次 x", func(t *testing.T) {
+		m, dir := newCfgTwoRemotes(t)
+		m = key(m, runes("x"))
+		if !strings.Contains(cfgLine(t, m, m.h-1), confirmUpstream) || !strings.Contains(cfgRemotes(t, dir), "upstream") {
+			t.Fatalf("第一次应只提示：%q", cfgLine(t, m, m.h-1))
+		}
+		m = key(m, runes("x"))
+		if !strings.Contains(cfgLine(t, m, m.h-1), "已删除远程 upstream") {
+			t.Fatalf("第二次应删除：%q", cfgLine(t, m, m.h-1))
+		}
+		if strings.Contains(cfgRemotes(t, dir), "upstream") {
+			t.Fatal("upstream 应已删除")
+		}
+		if out, _ := cfgGit(t, dir, "for-each-ref", "refs/remotes/upstream"); out != "" {
+			t.Fatalf("远程跟踪分支应已删除：%q", out)
+		}
+		if !strings.Contains(cfgLine(t, m, 0), "1 个远程") {
+			t.Fatalf("第 1 行应变「1 个远程」：%q", cfgLine(t, m, 0))
+		}
+	})
+	t.Run("点两次按钮", func(t *testing.T) {
+		m, dir := newCfgTwoRemotes(t)
+		m = cfgClickText(t, m, m.h-2, "✕ 删除远程")
+		if !strings.Contains(cfgLine(t, m, m.h-1), confirmUpstream) || !strings.Contains(cfgRemotes(t, dir), "upstream") {
+			t.Fatalf("第一次应只提示：%q", cfgLine(t, m, m.h-1))
+		}
+		m = cfgClickText(t, m, m.h-2, "✕ 删除远程")
+		if !strings.Contains(cfgLine(t, m, m.h-1), "已删除远程 upstream") || strings.Contains(cfgRemotes(t, dir), "upstream") {
+			t.Fatalf("第二次应删除：%q", cfgLine(t, m, m.h-1))
+		}
+	})
+	t.Run("超过 4 秒重新算第一次", func(t *testing.T) {
+		m, dir := newCfgTwoRemotes(t)
+		m = key(m, runes("x"))
+		m.confirmAt = time.Now().Add(-5 * time.Second)
+		m = key(m, runes("x"))
+		if !strings.Contains(cfgLine(t, m, m.h-1), confirmUpstream) || !strings.Contains(cfgRemotes(t, dir), "upstream") {
+			t.Fatalf("超时后应只重新提示：%q", cfgLine(t, m, m.h-1))
+		}
+	})
+	t.Run("中间移动光标重新算第一次", func(t *testing.T) {
+		m, dir := newCfgTwoRemotes(t)
+		m = key(m, runes("x"))
+		m = key(key(m, tea.KeyMsg{Type: tea.KeyUp}), tea.KeyMsg{Type: tea.KeyDown})
+		m = key(m, runes("x"))
+		if !strings.Contains(cfgLine(t, m, m.h-1), confirmUpstream) || !strings.Contains(cfgRemotes(t, dir), "upstream") {
+			t.Fatalf("移动光标后应只重新提示：%q", cfgLine(t, m, m.h-1))
+		}
+	})
+	t.Run("身份行按 x 无反应", func(t *testing.T) {
+		m, dir := newCfgTwoRemotes(t)
+		m = cfgOpen(t, key(m, tea.KeyMsg{Type: tea.KeyEsc}))
+		before := cfgView(m)
+		m = key(m, runes("x"))
+		if got := cfgView(m); got != before || strings.Contains(got, "再按一次") {
+			t.Fatalf("身份行按 x 画面应不变：\n%s", got)
+		}
+		if !strings.Contains(cfgRemotes(t, dir), "upstream") {
+			t.Fatal("远程不应变")
+		}
+	})
+	t.Run("全部删光", func(t *testing.T) {
+		m, _ := newCfgRemoteRepo(t, "origin=https://h/o.git")
+		m = cfgDown(cfgOpen(t, m), 4)
+		m = key(key(m, runes("x")), runes("x"))
+		if !strings.Contains(cfgLine(t, m, 0), "没有远程") || !strings.Contains(cfgView(m), "（没有远程，按 a 新增）") {
+			t.Fatalf("应显示没有远程：\n%s", cfgView(m))
+		}
+	})
+}
+
+func TestConfigRemoteDeleteDropsTrackingBranchesFromViews(t *testing.T) {
+	m, dir := newCfgTwoRemotes(t)
+	m = cfgEsc(m)
+	m = drain(m, m.refreshCmd())
+	if !strings.Contains(cfgView(m), "upstream/main") {
+		t.Skipf("测试前提：删除前图谱应显示 upstream/main：\n%s", cfgView(m))
+	}
+	m = cfgDown(cfgOpen(t, m), 5)
+	m = key(key(m, runes("x")), runes("x"))
+	m = cfgEsc(m)
+	m = refresh(m)
+	if strings.Contains(cfgView(m), "upstream/main") {
+		t.Fatalf("删除后图谱不应再出现 upstream/main：\n%s", cfgView(m))
+	}
+	if out, _ := cfgGit(t, dir, "branch", "-r"); strings.Contains(out, "upstream") {
+		t.Fatalf("远程分支应已删除：%q", out)
+	}
+}
+
+func TestConfigRemoteEnglishHasNoChinese(t *testing.T) {
+	t.Setenv("LC_ALL", "C")
+	m, _ := newCfgRemoteRepo(t)
+	m2, dir2 := newCfgRemoteRepo(t, "origin=https://h/o.git", "upstream=https://h/u.git")
+	cfgGit(t, dir2, "update-ref", "refs/remotes/upstream/main", "HEAD")
+	i18n.Set(i18n.En)
+	t.Cleanup(func() { i18n.Set(i18n.ZhCN) })
+	noHan := func(t *testing.T, m Model, what string) {
+		t.Helper()
+		if v := cfgView(m); reHan.MatchString(belowHeader(v)) {
+			t.Fatalf("%s 有简体中文残留：\n%s", what, v)
+		}
+	}
+	m = key(m, runes("C"))
+	noHan(t, m, "没有远程列表")
+	m = key(m, runes("a"))
+	noHan(t, m, "新增第 1 步")
+	m = cfgType(cfgClear(m), "bad name")
+	m = key(m, enter())
+	noHan(t, m, "新增第 2 步")
+	m = key(cfgType(m, "https://h/b.git"), enter())
+	noHan(t, m, "新增报错")
+	if !strings.Contains(cfgLine(t, m, m.h-1), "'bad name' is not a valid remote name") {
+		t.Fatalf("git 报错应保持原文：%q", cfgLine(t, m, m.h-1))
+	}
+
+	m2 = cfgDown(key(m2, runes("C")), 5)
+	m2 = key(m2, runes("x"))
+	noHan(t, m2, "删除确认")
+	m2 = key(cfgEsc(m2), runes("C"))
+	m2 = key(cfgDown(m2, 5), enter())
+	noHan(t, m2, "改地址")
+}
+
+func cfgBranchViews(t *testing.T, m Model) (switchPanel, filterPanel string) {
+	t.Helper()
+	m = key(m, runes("1"))
+	m = key(m, runes("b"))
+	if !m.picking {
+		t.Fatal("按 b 应打开切换分支面板")
+	}
+	switchPanel = cfgView(m)
+	m = cfgEsc(m)
+	y := cfgLineIdx(m, "全部分支")
+	if y < 0 {
+		t.Fatalf("图谱页应有「全部分支」入口：\n%s", cfgView(m))
+	}
+	m = cfgClickText(t, m, y, "全部分支")
+	if !m.picking {
+		t.Fatal("点「全部分支」应打开查看分支面板")
+	}
+	return switchPanel, cfgView(m)
+}
+
+func TestConfigRemoteDeleteDropsTrackingBranchesFromBranchPanels(t *testing.T) {
+	m, _ := newCfgTwoRemotes(t)
+	before := cfgEsc(m)
+	sw, fl := cfgBranchViews(t, before)
+	if !strings.Contains(sw, "upstream/main") || !strings.Contains(fl, "upstream/main") {
+		t.Fatalf("测试前提：删除前两个分支面板都应列出 upstream/main：\n%s\n%s", sw, fl)
+	}
+	m = key(key(m, runes("x")), runes("x"))
+	sw, fl = cfgBranchViews(t, cfgEsc(m))
+	if strings.Contains(sw, "upstream/main") {
+		t.Fatalf("切换分支面板不应再出现 upstream/main：\n%s", sw)
+	}
+	if strings.Contains(fl, "upstream/main") {
+		t.Fatalf("查看分支面板不应再出现 upstream/main：\n%s", fl)
+	}
+}
+
+func TestConfigRemoteDoubleSubmitRunsOnce(t *testing.T) {
+	m, dir := newCfgRemoteRepo(t)
+	m = key(key(cfgOpen(t, m), runes("a")), enter())
+	m = cfgType(m, "https://h/o.git")
+	nm, c1 := m.Update(enter())
+	m = nm.(Model)
+	nm, c2 := m.Update(enter())
+	m = nm.(Model)
+	m = drain(drain(m, c1), c2)
+	v := cfgView(m)
+	if !strings.Contains(cfgLine(t, m, m.h-1), "已新增远程 origin") || strings.Contains(v, "already exists") {
+		t.Fatalf("应只新增一次：\n%s", v)
+	}
+	if got, _ := cfgGit(t, dir, "remote"); got != "origin" {
+		t.Fatalf("远程应只有 origin：%q", got)
+	}
+}
+
+func TestConfigRemoteLateResultDoesNotHijackEdit(t *testing.T) {
+	tests := []struct {
+		name, remote string
+	}{
+		{"失败的结果", "bad name"},
+		{"成功的结果", "origin"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, _ := newCfgRemoteRepo(t)
+			m = key(cfgOpen(t, m), runes("a"))
+			m = cfgType(cfgClear(m), tt.remote)
+			m = key(m, enter())
+			m = cfgType(m, "https://h/o.git")
+			nm, c := m.Update(enter())
+			m = nm.(Model)
+			m = cfgEsc(m)
+			m = key(m, enter())
+			if !strings.Contains(cfgLine(t, m, m.h-1), "user.name · 仓库级") {
+				t.Fatalf("测试前提：应在编辑用户名：\n%s", cfgView(m))
+			}
+			m = drain(m, c)
+			last, btn := cfgLine(t, m, m.h-1), cfgLine(t, m, m.h-2)
+			if !strings.Contains(last, "user.name · 仓库级") || !strings.Contains(btn, "✓ 保存到仓库级") || strings.Contains(last, "新增远程") {
+				t.Fatalf("迟到的结果不应改掉正在编辑的输入框：\n%s", cfgView(m))
+			}
+		})
+	}
+}
+
+func TestConfigRemoteDeleteIgnoresKeysWhilePending(t *testing.T) {
+	m, dir := newCfgTwoRemotes(t)
+	m = key(m, runes("x"))
+	nm, c := m.Update(runes("x"))
+	m = nm.(Model)
+	nm, c3 := m.Update(runes("x"))
+	m = nm.(Model)
+	if strings.Contains(cfgLine(t, m, m.h-1), "再按一次") {
+		t.Fatalf("执行中再按 x 不应重新开始确认：%q", cfgLine(t, m, m.h-1))
+	}
+	m = drain(drain(m, c), c3)
+	if !strings.Contains(cfgLine(t, m, m.h-1), "已删除远程 upstream") {
+		t.Fatalf("最终应显示已删除：%q", cfgLine(t, m, m.h-1))
+	}
+	if got, _ := cfgGit(t, dir, "remote"); got != "origin" {
+		t.Fatalf("应只删除 upstream：%q", got)
+	}
+}
+
+func TestConfigRemoteLateResultAfterReopenKeepsNewInput(t *testing.T) {
+	tests := []struct {
+		name, oldName string
+		wantRemotes   string
+	}{
+		{"旧的成功", "origin", "origin\nother"},
+		{"旧的失败", "bad name", "other"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, dir := newCfgRemoteRepo(t)
+			m = key(cfgOpen(t, m), runes("a"))
+			m = cfgType(cfgClear(m), tt.oldName)
+			m = key(m, enter())
+			m = cfgType(m, "https://h/old.git")
+			nm, cmdA := m.Update(enter())
+			m = nm.(Model)
+			for i := 0; i < 3 && strings.Contains(cfgView(m), "git 配置"); i++ {
+				m = cfgEsc(m)
+			}
+			m = cfgOpen(t, m)
+			m = key(m, runes("a"))
+			m = cfgType(cfgClear(m), "other")
+			m = key(m, enter())
+			m = cfgType(m, "https://h/par")
+			m = drain(m, cmdA)
+			last := cfgLine(t, m, m.h-1)
+			if !strings.Contains(last, "新增远程 other · 地址") || !strings.Contains(last, "https://h/par") {
+				t.Fatalf("迟到的结果不应改动新的输入：%q", last)
+			}
+			m = cfgType(m, "tial.git")
+			nm, c1 := m.Update(enter())
+			m = nm.(Model)
+			nm, c2 := m.Update(enter())
+			m = nm.(Model)
+			m = drain(drain(m, c1), c2)
+			v := cfgView(m)
+			if !strings.Contains(cfgLine(t, m, m.h-1), "已新增远程 other") || strings.Contains(v, "already exists") {
+				t.Fatalf("新的新增应正常执行一次：\n%s", v)
+			}
+			if got, _ := cfgGit(t, dir, "remote"); got != tt.wantRemotes {
+				t.Fatalf("远程应为 %q，实际 %q", tt.wantRemotes, got)
+			}
+			if got, _ := cfgGit(t, dir, "remote", "get-url", "other"); got != "https://h/partial.git" {
+				t.Fatalf("other 的地址不对：%q", got)
+			}
+		})
 	}
 }

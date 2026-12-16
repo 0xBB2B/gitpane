@@ -6,6 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/0xBB2B/gitpane/internal/gitx"
 	"github.com/0xBB2B/gitpane/internal/i18n"
@@ -29,6 +30,16 @@ type cfgRow struct {
 
 func (r cfgRow) selectable() bool { return r.kind == cfgIdentity || r.kind == cfgRemote }
 
+type cfgOp int
+
+const (
+	cfgOpIdentity cfgOp = iota
+	cfgOpAddName
+	cfgOpAddURL
+	cfgOpEditURL
+	cfgOpDelete
+)
+
 type cfgState struct {
 	open, inRepo, editing bool
 	gen                   int // 每次发起读取加 1，用来丢弃过期的读取结果
@@ -37,6 +48,20 @@ type cfgState struct {
 	edit                  cfgRow
 	name, email           gitx.Identity
 	remotes               []gitx.Remote
+	remoteOp              cfgOp // 输入框当前在做什么；editing 为真时有效
+	remoteName, addURL    string
+	inputErr              string
+	pending               bool   // 有一个远程操作还没返回
+	opGen                 int    // 每次发起远程操作加 1，用来认出过期的结果
+	focus                 string // 重新读取后把光标放到这个远程上
+}
+
+type cfgRemoteDoneMsg struct {
+	gen       int
+	op        cfgOp
+	name, url string
+	ok        string
+	err       error
 }
 
 // cfgLoadedMsg 是读取完成的结果；保存之后的重新读取也走这条消息，ok 和 saveErr 是保存的结果。
@@ -58,14 +83,14 @@ func (m Model) configDir() string {
 }
 
 func (m *Model) openConfig() tea.Cmd {
-	m.cfg = cfgState{open: true, inRepo: m.repo != nil, gen: m.cfg.gen}
+	m.cfg = cfgState{open: true, inRepo: m.repo != nil, gen: m.cfg.gen, opGen: m.cfg.opGen + 1}
 	m.buildConfigRows()
 	return m.loadConfigCmd(nil)
 }
 
 func (m *Model) closeConfig() {
 	m.endConfigEdit()
-	m.cfg = cfgState{gen: m.cfg.gen}
+	m.cfg = cfgState{gen: m.cfg.gen, opGen: m.cfg.opGen + 1}
 }
 
 // loadConfigCmd 异步读取身份和远程；save 非空时先执行它（保存），再读取。
@@ -92,6 +117,7 @@ func (m *Model) applyConfigLoaded(msg cfgLoadedMsg) {
 		} else {
 			m.cfg.name, m.cfg.email, m.cfg.remotes = msg.name, msg.email, msg.remotes
 			m.buildConfigRows()
+			m.cfgFocusRemote()
 		}
 	}
 	switch {
@@ -100,6 +126,20 @@ func (m *Model) applyConfigLoaded(msg cfgLoadedMsg) {
 	case msg.ok != "":
 		m.setMsg(lvOK, msg.ok)
 	}
+}
+
+func (m *Model) cfgFocusRemote() {
+	c := &m.cfg
+	if c.focus == "" {
+		return
+	}
+	for i, r := range c.rows {
+		if r.kind == cfgRemote && r.remote.Name == c.focus {
+			c.cursor = i
+		}
+	}
+	c.focus = ""
+	m.cfgClamp()
 }
 
 func (m *Model) buildConfigRows() {
@@ -163,6 +203,7 @@ func (m *Model) cfgMove(d int) {
 	if i >= 0 && i < len(c.rows) {
 		c.cursor = i
 	}
+	m.confirmKey = ""
 	m.cfgClamp()
 }
 
@@ -189,7 +230,7 @@ func (m Model) handleConfigKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.endConfigEdit()
 			return m, nil
 		case "enter":
-			cmd := m.saveConfigEdit()
+			cmd := m.submitConfigInput()
 			return m, cmd
 		}
 		var cmd tea.Cmd
@@ -209,7 +250,13 @@ func (m Model) handleConfigKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "k", "up":
 		m.cfgMove(-1)
 	case "enter":
-		cmd := m.beginConfigEdit()
+		cmd := m.beginEdit()
+		return m, cmd
+	case "a":
+		cmd := m.beginRemoteAdd()
+		return m, cmd
+	case "x":
+		cmd := m.deleteRemote()
 		return m, cmd
 	}
 	return m, nil
@@ -226,10 +273,16 @@ func (m Model) handleConfigMouse(ev tea.MouseMsg) (tea.Model, tea.Cmd) {
 			}
 			switch b.id {
 			case "cfgEdit":
-				cmd := m.beginConfigEdit()
+				cmd := m.beginEdit()
+				return m, cmd
+			case "cfgAdd":
+				cmd := m.beginRemoteAdd()
+				return m, cmd
+			case "cfgDel":
+				cmd := m.deleteRemote()
 				return m, cmd
 			case "cfgSave":
-				cmd := m.saveConfigEdit()
+				cmd := m.submitConfigInput()
 				return m, cmd
 			case "cfgCancel":
 				m.endConfigEdit()
@@ -244,8 +297,23 @@ func (m Model) handleConfigMouse(ev tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.cfg.cursor = i
+	m.confirmKey = ""
 	m.cfgClamp()
 	return m, nil
+}
+
+func (m *Model) beginEdit() tea.Cmd {
+	if m.cfg.rows[m.cfg.cursor].kind == cfgRemote {
+		return m.beginRemoteEdit()
+	}
+	return m.beginConfigEdit()
+}
+
+func (m *Model) submitConfigInput() tea.Cmd {
+	if m.cfg.remoteOp == cfgOpIdentity {
+		return m.saveConfigEdit()
+	}
+	return m.submitRemoteInput()
 }
 
 // beginConfigEdit 进入光标所在身份行的修改，输入框预填这一层现在的值。
@@ -260,7 +328,7 @@ func (m *Model) beginConfigEdit() tea.Cmd {
 	if r.scope == gitx.ScopeLocal {
 		val = id.Local
 	}
-	c.editing, c.edit = true, r
+	c.editing, c.edit, c.remoteOp = true, r, cfgOpIdentity
 	m.input.SetValue(val)
 	m.input.CursorEnd()
 	m.input.Placeholder = i18n.Tf("已清空：回车后删除%s的 %s", cfgLayer(r.scope), r.key)
@@ -268,15 +336,142 @@ func (m *Model) beginConfigEdit() tea.Cmd {
 	return m.input.Focus()
 }
 
+func (m *Model) setConfigInput(value, placeholder string) {
+	m.input.SetValue(value)
+	m.input.CursorEnd()
+	m.input.Placeholder = placeholder
+	m.input.Width = m.cfgInputWidth()
+}
+
+func (m *Model) beginRemoteAdd() tea.Cmd {
+	c := &m.cfg
+	if !c.inRepo || c.pending {
+		return nil
+	}
+	name := "origin"
+	for _, r := range c.remotes {
+		if r.Name == "origin" {
+			name = ""
+		}
+	}
+	c.editing, c.remoteOp, c.remoteName, c.addURL, c.inputErr = true, cfgOpAddName, "", "", ""
+	m.setConfigInput(name, i18n.T("给远程起个名字，比如 upstream"))
+	return m.input.Focus()
+}
+
+func (m *Model) beginRemoteEdit() tea.Cmd {
+	c := &m.cfg
+	if c.pending {
+		return nil
+	}
+	r := c.rows[c.cursor].remote
+	c.editing, c.remoteOp, c.remoteName, c.inputErr = true, cfgOpEditURL, r.Name, ""
+	m.setConfigInput(r.URL, "")
+	return m.input.Focus()
+}
+
+func (m *Model) submitRemoteInput() tea.Cmd {
+	c := &m.cfg
+	if c.pending {
+		return nil
+	}
+	value := strings.TrimSpace(m.input.Value())
+	switch c.remoteOp {
+	case cfgOpAddName:
+		if value == "" {
+			c.inputErr = i18n.T("名字不能为空")
+			return nil
+		}
+		c.remoteName, c.inputErr, c.remoteOp = value, "", cfgOpAddURL
+		m.setConfigInput(c.addURL, i18n.T("比如 git@…"))
+		return nil
+	case cfgOpAddURL:
+		if value == "" {
+			c.inputErr = i18n.T("地址不能为空")
+			return nil
+		}
+		repo, name := m.repo, c.remoteName
+		return m.remoteCmd(cfgRemoteDoneMsg{op: cfgOpAddURL, name: name, url: value, ok: i18n.Tf("已新增远程 %s", name)},
+			func() error { return repo.AddRemote(name, value) })
+	}
+	if value == "" {
+		c.inputErr = i18n.T("地址不能为空，要删除远程请按 x")
+		return nil
+	}
+	repo, name := m.repo, c.remoteName
+	return m.remoteCmd(cfgRemoteDoneMsg{op: cfgOpEditURL, name: name, url: value, ok: i18n.Tf("已修改远程 %s 的地址", name)},
+		func() error { return repo.SetRemoteURL(name, value) })
+}
+
+// deleteRemote 要按两次：第一次只提示，4 秒内再按一次才删。
+func (m *Model) deleteRemote() tea.Cmd {
+	c := &m.cfg
+	if c.pending || c.rows[c.cursor].kind != cfgRemote {
+		return nil
+	}
+	name, repo := c.rows[c.cursor].remote.Name, m.repo
+	if key := "remote:" + name; m.confirmKey != key || time.Since(m.confirmAt) > 4*time.Second {
+		m.confirmKey, m.confirmAt = key, time.Now()
+		m.setMsg(lvErr, i18n.Tf("再按一次 x / 点「删除远程」确认删除 %s（连同它的远程跟踪分支）", name))
+		return nil
+	}
+	m.confirmKey, m.msg = "", ""
+	return m.remoteCmd(cfgRemoteDoneMsg{op: cfgOpDelete, name: name, ok: i18n.Tf("已删除远程 %s", name)},
+		func() error { return repo.RemoveRemote(name) })
+}
+
+func (m *Model) remoteCmd(done cfgRemoteDoneMsg, fn func() error) tea.Cmd {
+	m.cfg.pending = true
+	m.cfg.opGen++
+	done.gen = m.cfg.opGen
+	return func() tea.Msg {
+		done.err = fn()
+		return done
+	}
+}
+
+func (m *Model) applyRemoteDone(msg cfgRemoteDoneMsg) tea.Cmd {
+	c := &m.cfg
+	current := msg.gen == c.opGen
+	if current {
+		c.pending = false
+	}
+	// 用户可能已取消并开始了别的输入，只有仍停在同一次操作的输入状态时才动输入框
+	same := current && c.open && c.editing && c.remoteOp == msg.op
+	if msg.err != nil {
+		if same && msg.op == cfgOpAddURL {
+			c.remoteOp, c.addURL, c.inputErr = cfgOpAddName, msg.url, gitx.Describe(msg.err)
+			m.setConfigInput(msg.name, i18n.T("给远程起个名字，比如 upstream"))
+			return nil
+		}
+		if same {
+			m.endConfigEdit()
+		}
+		m.setMsg(lvErr, gitx.Describe(msg.err))
+		return nil
+	}
+	if same {
+		m.endConfigEdit()
+	}
+	m.setMsg(lvOK, msg.ok)
+	if !c.open {
+		return m.refreshCmd()
+	}
+	if current && msg.op != cfgOpDelete {
+		c.focus = msg.name
+	}
+	return tea.Batch(m.loadConfigCmd(nil), m.refreshCmd())
+}
+
 func (m Model) cfgInputWidth() int {
-	return max(10, m.w-lipgloss.Width(cfgInputLabel(m.cfg.edit))-2)
+	return max(10, m.w-lipgloss.Width(m.cfg.inputLabel())-2)
 }
 
 func (m *Model) endConfigEdit() {
 	if !m.cfg.editing {
 		return
 	}
-	m.cfg.editing = false
+	m.cfg.editing, m.cfg.remoteOp, m.cfg.inputErr, m.cfg.addURL, m.cfg.remoteName = false, cfgOpIdentity, "", "", ""
 	m.input.Blur()
 	m.input.Placeholder = i18n.T("写点什么…  回车提交 · Esc 取消") // 还原成提交信息的提示
 }
@@ -304,7 +499,14 @@ func (m Model) configButtons() []button {
 	c := m.cfg
 	if c.editing {
 		save := i18n.T("保存到全局")
-		if c.edit.scope == gitx.ScopeLocal {
+		switch {
+		case c.remoteOp == cfgOpAddName:
+			save = i18n.T("下一步")
+		case c.remoteOp == cfgOpAddURL:
+			save = i18n.T("新增远程")
+		case c.remoteOp == cfgOpEditURL:
+			save = i18n.T("保存地址")
+		case c.edit.scope == gitx.ScopeLocal:
 			save = i18n.T("保存到仓库级")
 		}
 		return place(1, m.w, []button{
@@ -322,13 +524,29 @@ func (m Model) configButtons() []button {
 	return place(1, m.w, append(bs, button{id: "cfgBack", label: i18n.T("返回")}))
 }
 
-func cfgInputLabel(r cfgRow) string {
-	return " " + r.key + " · " + cfgLayer(r.scope) + " "
+func (c cfgState) inputLabel() string {
+	switch c.remoteOp {
+	case cfgOpAddName:
+		return " " + i18n.T("新增远程 · 名字") + " "
+	case cfgOpAddURL:
+		return " " + i18n.Tf("新增远程 %s · 地址", c.remoteName) + " "
+	case cfgOpEditURL:
+		return " " + i18n.Tf("%s · 地址", c.remoteName) + " "
+	}
+	return " " + c.edit.key + " · " + cfgLayer(c.edit.scope) + " "
 }
 
 func (m Model) cfgHint() string {
 	switch {
 	case m.cfg.editing:
+		switch m.cfg.remoteOp {
+		case cfgOpAddName:
+			return i18n.T("新增远程 · 第 1 步（共 2 步）：名字 · 回车下一步 · Esc 取消")
+		case cfgOpAddURL:
+			return i18n.T("新增远程 · 第 2 步（共 2 步）：地址 · 回车新增 · Esc 取消")
+		case cfgOpEditURL:
+			return i18n.T("回车保存 · Esc 取消")
+		}
 		return i18n.T("回车保存 · 把值清空再保存 = 删除这一层的配置 · Esc 取消")
 	case m.cfg.inRepo:
 		return i18n.T("↑↓ 或单击选择 · 回车修改 · a 新增远程 · x 删除远程 · Esc 返回")
@@ -340,7 +558,13 @@ func (m Model) cfgLastLine() string {
 	c := m.cfg
 	switch {
 	case c.editing:
-		return paint(m.w, nil, sg(cfgInputLabel(c.edit), fg(cYellow).Bold(true)), sgRaw(m.input.View(), lipgloss.NewStyle()))
+		label, v := sg(c.inputLabel(), fg(cYellow).Bold(true)), m.input.View()
+		if c.inputErr == "" {
+			return paint(m.w, nil, label, sgRaw(v, lipgloss.NewStyle()))
+		}
+		// 去掉输入框末尾填充的空格，报错才能显示在同一行右侧
+		v = ansi.Truncate(v, textWidth(strings.TrimRight(ansi.Strip(v), " "))+1, "")
+		return rightAlign(m.w, nil, []seg{label, sgRaw(v, lipgloss.NewStyle())}, []seg{sg(icons.cross+" "+c.inputErr+" ", fg(cRed))})
 	case m.msg != "" && time.Since(m.msgAt) < 6*time.Second:
 		icon, col := "ℹ", cMuted
 		switch m.msgLevel {

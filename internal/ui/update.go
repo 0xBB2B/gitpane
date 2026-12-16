@@ -108,6 +108,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyConfigLoaded(msg)
 		return m, nil
 
+	case cfgRemoteDoneMsg:
+		cmd := m.applyRemoteDone(msg)
+		return m, cmd
+
 	case wtSumMsg:
 		if msg.gen == m.wtGen {
 			m.wtSums = msg.sums
