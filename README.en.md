@@ -125,6 +125,7 @@ Drag the divider between them (in the stacked layout, drag the detail pane's tit
   Single-file commits open expanded and multi-file commits start collapsed; `z` or the button in the header toggles them all.
 - **Actions**: commit, pull, push (sets `-u origin HEAD` when there's no upstream), fetch, tagging (select a commit in the graph and press `T`; Enter creates and pushes, and push also sends new tags), discard changes (confirmed twice), git init.
 - **Right-click menu**: right-click a file to stage / unstage, discard changes (click again in the menu to confirm), or copy its relative / absolute path; right-click a commit to switch to a branch on it or to the commit itself (detached HEAD), add a tag, or copy its hash or message. If your terminal doesn't pass right-clicks through, click “⋯ More” at the bottom or press `m`.
+- **git config**: press `C` (or click “C config” in the status bar) to open the config panel. View and edit user name and email (repository-level and global shown separately, with the one in effect marked; saving an empty value removes that level's setting), and add, re-point or remove remotes (removal is confirmed twice and also drops the remote-tracking branches). Outside a repository only the global name and email are shown. If push or pull finds no remote, you're told to press `C` to add one.
 - **Languages**: the UI is available in 简体中文, 繁體中文, English, 日本語 and 한국어.
 - **Subrepos**: start Gitpane in a folder that isn't a repository (a workspace full of projects, say) and it finds the repositories a few levels down.
   One repo opens straight away; several bring up a picker showing each repo's branch and change count (`/` to filter). Press `o` or click the repo name at the top right to switch at any time.
@@ -150,6 +151,7 @@ Drag the divider between them (in the stacked layout, drag the detail pane's tit
 | `x` | Discard changes to the current file (press twice) |
 | `p` / `P` / `f` | pull / push / fetch |
 | `T` | Tag the selected commit in the graph (suggests the next version, Tab fills it in; Enter creates and pushes) |
+| `C` | View / edit git config (user name, email, remotes) |
 | `m` | Open the action menu for the selected row (same as right-click) |
 | `J` `K` | Scroll the detail pane |
 | `w` | Wrap / truncate long lines in the detail pane (remembered) |
@@ -219,6 +221,7 @@ internal/ui/
   picker.go              branch picker
   repos.go               repository picker and switching
   worktree.go            worktree picker and switching
+  config.go              git config panel: user name, email, remotes
   split.go               dragging and saving the list / detail divider
   tree.go                changed files → folder tree with guide lines
   files.go               Files tab: folder tree and file content
