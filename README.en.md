@@ -43,7 +43,7 @@
 - **Collapsible commit details**: one row per file with `+added -removed`; open the ones you care about and see the shape of a large commit at a glance.
 - **A companion for AI coding**: refreshes every 2 seconds, so you see what Claude Code or Codex just changed; runs happily as a side panel in a split.
 - **Five UI languages**: 简体中文, 繁體中文, English, 日本語 and 한국어 — picked from your system language, or set it yourself.
-- **Stays out of the way**: never holds git locks, never blocks on a password prompt, and only needs the `git` already on your system.
+- **Stays out of the way**: never holds git locks, never blocks on a password prompt, and only needs the `git` already on your system (2.26 or later).
 
 ## Quick start
 

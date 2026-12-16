@@ -379,7 +379,7 @@ func (r *Repo) Fetch() error {
 	return err
 }
 
-// Push 推送当前分支；没有上游时自动设置为 origin/<当前分支>。
+// Push 推送当前分支；没有上游时自动设置上游：有 origin 用 origin，否则用第一个远程。
 // Push 推送当前分支；--follow-tags 会顺带推送指向这些提交、远程还没有的附注标签
 // （比如在 gitpane 里新打的标签），不会把其他不相干的标签都推上去。
 func (r *Repo) Push(st *Status) error {
