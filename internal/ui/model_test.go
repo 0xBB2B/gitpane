@@ -3,11 +3,16 @@ package ui
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/charmbracelet/bubbles/cursor"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 
 	"github.com/0xBB2B/gitpane/internal/i18n"
 )
@@ -220,5 +225,248 @@ func TestFilesSplitAdjustIsPerTab(t *testing.T) {
 	}
 	if m.split[tabChanges] != otherBefore {
 		t.Fatalf("变更页比例不应变化：%v -> %v", otherBefore, m.split[tabChanges])
+	}
+}
+
+// waitBlink 并发执行 cmd（含批量命令里的每一个），返回其中的光标闪烁消息。
+func waitBlink(t *testing.T, cmd tea.Cmd) cursor.BlinkMsg {
+	t.Helper()
+	ch := make(chan tea.Msg, 16)
+	var run func(c tea.Cmd)
+	run = func(c tea.Cmd) {
+		if c == nil {
+			return
+		}
+		go func() {
+			msg := c()
+			if b, ok := msg.(tea.BatchMsg); ok {
+				for _, sub := range b {
+					run(sub)
+				}
+				return
+			}
+			ch <- msg
+		}()
+	}
+	run(cmd)
+	timeout := time.After(3 * time.Second)
+	for {
+		select {
+		case msg := <-ch:
+			if b, ok := msg.(cursor.BlinkMsg); ok {
+				return b
+			}
+		case <-timeout:
+			t.Fatal("3 秒内没有收到光标闪烁消息")
+		}
+	}
+}
+
+func updateWith(m Model, msg tea.Msg) (Model, tea.Cmd) {
+	nm, c := m.Update(msg)
+	return nm.(Model), c
+}
+
+func openCommitInput(t *testing.T) (Model, tea.Cmd) {
+	m, dir := newCfgRepo(t)
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfgGit(t, dir, "add", "a.txt")
+	m = refresh(m)
+	m.tab = tabChanges
+	if m.stagedCount() == 0 {
+		t.Fatal("夹具应有已暂存文件")
+	}
+	m, cmd := updateWith(m, runes("c"))
+	if !m.committing {
+		t.Fatal("按 c 应打开提交信息输入框")
+	}
+	return m, cmd
+}
+
+func openTagInput(t *testing.T) (Model, tea.Cmd) {
+	m, dir := newCfgRepo(t)
+	cfgCommit(t, dir)
+	m = refresh(m)
+	m.tab = tabGraph
+	m, cmd := updateWith(m, runes("T"))
+	if !m.tagging {
+		t.Fatal("按 T 应打开打标签输入框")
+	}
+	return m, cmd
+}
+
+func openIdentityInput(t *testing.T) (Model, tea.Cmd) {
+	m, _ := newCfgRepo(t)
+	m, cmd := updateWith(cfgOpen(t, m), enter())
+	if !m.cfg.editing {
+		t.Fatal("配置面板应进入输入状态")
+	}
+	return m, cmd
+}
+
+func TestInputCursorBlinks(t *testing.T) {
+	defer lipgloss.SetColorProfile(lipgloss.ColorProfile())
+	lipgloss.SetColorProfile(termenv.TrueColor)
+
+	openCommit := openCommitInput
+	openTag := openTagInput
+	openCfg := func(t *testing.T, remote string, downs int, k tea.KeyMsg) (Model, tea.Cmd) {
+		var m Model
+		if remote == "" {
+			m, _ = newCfgRepo(t)
+		} else {
+			m, _ = newCfgRepo(t, remote)
+		}
+		m = cfgDown(cfgOpen(t, m), downs)
+		m, cmd := updateWith(m, k)
+		if !m.cfg.editing {
+			t.Fatal("配置面板应进入输入状态")
+		}
+		return m, cmd
+	}
+
+	tests := []struct {
+		name string
+		open func(t *testing.T) (Model, tea.Cmd)
+		esc  tea.KeyMsg
+	}{
+		{"提交信息", openCommit, tea.KeyMsg{Type: tea.KeyEsc}},
+		{"打标签", openTag, tea.KeyMsg{Type: tea.KeyEsc}},
+		{"配置面板改用户名", func(t *testing.T) (Model, tea.Cmd) { return openCfg(t, "", 0, enter()) }, tea.KeyMsg{Type: tea.KeyEsc}},
+		{"配置面板新增远程", func(t *testing.T) (Model, tea.Cmd) { return openCfg(t, "", 0, runes("a")) }, tea.KeyMsg{Type: tea.KeyEsc}},
+		{"配置面板改远程地址", func(t *testing.T) (Model, tea.Cmd) {
+			return openCfg(t, "origin=https://h/r.git", 6, enter())
+		}, tea.KeyMsg{Type: tea.KeyEsc}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, cmd := tt.open(t)
+			if m.input.Cursor.Blink {
+				t.Fatal("输入框刚打开时光标应显示")
+			}
+			shown := m.View()
+
+			first := waitBlink(t, cmd)
+			m, cmd = updateWith(m, first)
+			if !m.input.Cursor.Blink {
+				t.Fatal("第一次闪烁后光标应隐藏")
+			}
+			if cmd == nil {
+				t.Fatal("闪烁后应继续安排下一次闪烁")
+			}
+			if m.View() == shown {
+				t.Fatal("光标隐藏后画面应和显示时不同")
+			}
+
+			second := waitBlink(t, cmd)
+			m, cmd = updateWith(m, second)
+			if m.input.Cursor.Blink {
+				t.Fatal("第二次闪烁后光标应重新显示")
+			}
+			if m.View() != shown {
+				t.Fatal("光标重新显示后画面应和最初一致")
+			}
+			if cmd == nil {
+				t.Fatal("闪烁后应继续安排下一次闪烁")
+			}
+
+			// 隐藏状态下打字：光标立刻显示，之前排队的闪烁作废，并重新计时
+			pending := waitBlink(t, cmd)
+			m, cmd = updateWith(m, pending)
+			if !m.input.Cursor.Blink {
+				t.Fatal("夹具应处在光标隐藏状态")
+			}
+			stale := waitBlink(t, cmd)
+			m, typeCmd := updateWith(m, runes("z"))
+			if m.input.Cursor.Blink {
+				t.Fatal("打字后光标应立刻显示")
+			}
+			if typeCmd == nil {
+				t.Fatal("打字后应重新开始闪烁计时")
+			}
+			m, _ = updateWith(m, stale)
+			if m.input.Cursor.Blink {
+				t.Fatal("打字之前排队的闪烁消息不应让光标隐藏")
+			}
+
+			// 关闭后，已排队的闪烁消息不再产生新的闪烁
+			late := waitBlink(t, typeCmd)
+			m, _ = updateWith(m, tt.esc)
+			_, cmd = updateWith(m, late)
+			if cmd != nil {
+				t.Fatal("输入框关闭后不应继续安排闪烁")
+			}
+		})
+	}
+}
+
+func TestInputCursorMoveShowsCursor(t *testing.T) {
+	defer lipgloss.SetColorProfile(lipgloss.ColorProfile())
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	for _, k := range []tea.KeyMsg{{Type: tea.KeyLeft}, {Type: tea.KeyHome}, {Type: tea.KeyEnd}} {
+		t.Run(k.String(), func(t *testing.T) {
+			m, _ := openCommitInput(t)
+			m, cmd := updateWith(m, runes("ab"))
+			if k.Type == tea.KeyEnd {
+				m, cmd = updateWith(m, tea.KeyMsg{Type: tea.KeyHome})
+			}
+			if cmd == nil {
+				t.Fatal("打字、移动光标后应有闪烁计时")
+			}
+			m, cmd = updateWith(m, waitBlink(t, cmd))
+			if !m.input.Cursor.Blink {
+				t.Fatal("夹具应处在光标隐藏状态")
+			}
+			stale := waitBlink(t, cmd)
+			m, moveCmd := updateWith(m, k)
+			if m.input.Cursor.Blink {
+				t.Fatalf("按 %s 移动光标后光标应立刻显示", k)
+			}
+			if moveCmd == nil {
+				t.Fatal("移动光标后应重新开始闪烁计时")
+			}
+			m, _ = updateWith(m, stale)
+			if m.input.Cursor.Blink {
+				t.Fatal("移动之前排队的闪烁消息不应让光标隐藏")
+			}
+		})
+	}
+}
+
+func TestInputCtrlVLeavesContentUnchanged(t *testing.T) {
+	tests := []struct {
+		name string
+		open func(t *testing.T) (Model, tea.Cmd)
+	}{
+		{"提交信息", openCommitInput},
+		{"打标签", openTagInput},
+		{"配置面板改用户名", openIdentityInput},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, _ := tt.open(t)
+			m, _ = updateWith(m, runes("ab"))
+			before, pos := m.input.Value(), m.input.Position()
+			m, cmd := updateWith(m, tea.KeyMsg{Type: tea.KeyCtrlV})
+			for _, c := range flattenCmds(cmd) {
+				msg := c()
+				if _, ok := msg.(cursor.BlinkMsg); ok {
+					continue
+				}
+				var next tea.Cmd
+				m, next = updateWith(m, msg)
+				if next != nil {
+					t.Fatalf("ctrl+v 的结果消息 %T 不应让输入框产生后续命令", msg)
+				}
+			}
+			if got := m.input.Value(); got != before || m.input.Position() != pos {
+				t.Fatalf("按 ctrl+v 后输入框内容应不变：%q -> %q，光标 %d -> %d", before, got, pos, m.input.Position())
+			}
+			if m.input.Err != nil {
+				t.Fatalf("按 ctrl+v 后输入框不应记下剪贴板错误：%v", m.input.Err)
+			}
+		})
 	}
 }

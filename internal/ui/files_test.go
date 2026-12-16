@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/charmbracelet/bubbles/cursor"
 	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -25,11 +26,17 @@ import (
 // tea.Tick 返回的闭包共用同一个代码地址，据此跳过定时器命令：它要过一个刷新周期才返回，测试不需要它的结果。
 var tickCmdPtr = reflect.ValueOf(tick()).Pointer()
 
+// 光标闪烁命令同样共用一个闭包地址，要等约 530 毫秒才返回，drain 不执行它们。
+var blinkCmdPtr = func() uintptr {
+	c := cursor.New()
+	return reflect.ValueOf(c.Focus()).Pointer()
+}()
+
 func runCmds(cmds []tea.Cmd) []tea.Msg {
 	ch := make(chan tea.Msg, len(cmds))
 	n := 0
 	for _, c := range cmds {
-		if c == nil || reflect.ValueOf(c).Pointer() == tickCmdPtr {
+		if c == nil || reflect.ValueOf(c).Pointer() == tickCmdPtr || reflect.ValueOf(c).Pointer() == blinkCmdPtr {
 			continue
 		}
 		n++
@@ -56,7 +63,7 @@ func drain(m Model, cmd tea.Cmd) Model {
 		queue = nil
 		for _, msg := range msgs {
 			switch v := msg.(type) {
-			case nil, tickMsg, spinner.TickMsg:
+			case nil, tickMsg, spinner.TickMsg, cursor.BlinkMsg:
 			case tea.BatchMsg:
 				queue = append(queue, v...)
 			default:
