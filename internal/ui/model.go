@@ -132,6 +132,8 @@ type Model struct {
 
 	committing bool
 
+	cfg cfgState // git 配置面板
+
 	// 打标签（图谱里选中的提交）
 	tagging    bool
 	tagRev     string

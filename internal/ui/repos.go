@@ -258,6 +258,9 @@ func (m Model) handleRepoKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.repoCursor += m.repoListH()
 	case "pgup":
 		m.repoCursor -= m.repoListH()
+	case "C":
+		cmd := m.openConfig()
+		return m, cmd
 	case "/":
 		m.repoFiltering = true
 	case "r":
@@ -352,7 +355,7 @@ func (m Model) viewRepoPicker() string {
 		lines = append(lines, paint(m.w, nil, sg("  / ", fg(cAccent).Bold(true)), sg(m.repoFilter+cursor, fg(cText)),
 			sg("   "+i18n.Tf("匹配 %d 个", len(vis)), fg(cFaint))))
 	} else {
-		lines = append(lines, paint(m.w, nil, sg(i18n.T("  ↑↓ 选择 · 回车或单击打开 · / 筛选 · r 重新扫描 · Esc 返回"), fg(cFaint))))
+		lines = append(lines, paint(m.w, nil, sg(i18n.T("  ↑↓ 选择 · 回车或单击打开 · / 筛选 · r 重新扫描 · Esc 返回 · C 配置"), fg(cFaint))))
 	}
 
 	h := m.repoListH()

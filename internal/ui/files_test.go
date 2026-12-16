@@ -656,8 +656,9 @@ func TestFilesButtonsAndStatusBar(t *testing.T) {
 		shown int
 	}{
 		{"宽度够时全显示", 120, 3},
-		{"不够时先去掉最后一条", 60, 2},
-		{"更窄再去掉一条", 40, 1},
+		{"不够时先去掉最后一条", 70, 2},
+		{"更窄再去掉一条", 60, 1},
+		{"最窄时只剩右边", 40, 0},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
