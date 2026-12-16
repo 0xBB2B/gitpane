@@ -178,7 +178,7 @@
 ### 弹窗
 
 - 右键菜单写法：`overlayMenu()`。盖在主界面上，底色 surface，边框字符 guide；每项一行，左右各留 1 列；分组之间用 `├─┤`。普通项 text，切换分支类 switch，只换工作区 accent，危险项 danger（第一次点变成"再点一次确认（无法撤销）"，danger 粗体）。放不下时往左、往上挪。
-- 全屏选择面板写法（切换工作区、查看分支、选择仓库）：`viewWorktreePicker()` 等。第 1 行底色 bar：标题（accent 底、on-accent 粗体）+ 路径（text-muted），右边是数量（warning）；第 2 行操作提示（text-faint）；中间每行一项，当前项前面有 ` ● `（success），名字 success 粗体；倒数第 2 行是按钮；最后一行是消息。
+- 全屏选择面板写法（切换工作区、查看分支、选择仓库）：`viewWorktreePicker()` 等。第 1 行底色 bar：标题（accent 底、on-accent 粗体）+ 路径（text-muted），右边是数量（warning）；第 2 行操作提示（text-faint）；中间每行一项，当前项前面有 ` ● `（success），名字 success 粗体；倒数第 2 行是按钮；最后一行是消息。面板里的项可以分组：每组前面单独一行分组标题，缩进 2 列，warning 粗体；键盘光标跳过分组标题行，点它没有反应。
 
 | 状态 | 样子（菜单项、面板里的行） |
 |---|---|
