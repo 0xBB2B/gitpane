@@ -63,10 +63,13 @@ func (r *Repo) CreateTag(name, rev string) error {
 
 // defaultRemote 返回推送用的远程：有 origin 就用 origin，否则用第一个。
 func (r *Repo) defaultRemote() (string, error) {
-	remotes, _ := r.git("remote")
+	remotes, err := r.git("remote")
+	if err != nil {
+		return "", err
+	}
 	remote := firstLine(remotes)
 	if remote == "" {
-		return "", errors.New(i18n.T("没有配置远程仓库"))
+		return "", errors.New(i18n.T("没有配置远程仓库，按 C 添加"))
 	}
 	for _, rm := range strings.Fields(remotes) {
 		if rm == "origin" {

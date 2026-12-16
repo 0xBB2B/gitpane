@@ -367,6 +367,9 @@ func (r *Repo) Commit(msg string) (string, error) {
 // ---------------------------------------------------------------- 远程
 
 func (r *Repo) Pull() (string, error) {
+	if _, err := r.defaultRemote(); err != nil {
+		return "", err
+	}
 	out, err := r.gitSlow("pull", "--no-edit")
 	return lastLine(out), err
 }
@@ -380,15 +383,15 @@ func (r *Repo) Fetch() error {
 // Push 推送当前分支；--follow-tags 会顺带推送指向这些提交、远程还没有的附注标签
 // （比如在 gitpane 里新打的标签），不会把其他不相干的标签都推上去。
 func (r *Repo) Push(st *Status) error {
+	remote, err := r.defaultRemote()
+	if err != nil {
+		return err
+	}
 	if st != nil && st.Upstream == "" && !st.Detached {
-		remote, err := r.defaultRemote()
-		if err != nil {
-			return err
-		}
 		_, err = r.gitSlow("push", "--follow-tags", "-u", remote, "HEAD")
 		return err
 	}
-	_, err := r.gitSlow("push", "--follow-tags")
+	_, err = r.gitSlow("push", "--follow-tags")
 	return err
 }
 

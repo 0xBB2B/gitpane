@@ -7,7 +7,7 @@ func init() {
 	register(En, map[string]string{
 		"…（diff 过大，已截断）":       "… (diff too large, truncated)",
 		"…（输出过大，已截断）":          "… (output too large, truncated)",
-		"没有配置远程仓库":             "No remote configured",
+		"没有配置远程仓库，按 C 添加":      "No remote configured, press C to add one",
 		"文件已删除":                "File deleted",
 		"重命名自 %s":              "Renamed from %s",
 		"复制自 %s":               "Copied from %s",
