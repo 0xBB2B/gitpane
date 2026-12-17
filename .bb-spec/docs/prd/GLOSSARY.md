@@ -11,3 +11,4 @@
 | config-panel | 按大写 C 打开的全屏面板，查看和修改 user.name、user.email 和远程；不在 Git 仓库里时只有全局的 user.name、user.email | 简体「git 配置面板」「配置面板」 |
 | config-scope | 一项 git 配置写在哪一层：仓库级（local）只对当前仓库生效，全局（global）对这台机器上当前用户的所有仓库生效；两层都有值时仓库级优先 | 简体「层」「仓库级」「全局」 |
 | remote | 仓库登记的一个远程仓库，由名字（如 origin）和地址组成，推送、拉取、获取都对着它做 | 简体「远程」「远程仓库」 |
+| release-app | 维护者自建的 GitHub App，只装在 gitpane 上，只有仓库内容读写权限；发版时用它的身份把 Homebrew cask 和 Scoop 清单推到 main，是 main 规则集唯一的豁免对象 | 简体「发版 App」 |

@@ -249,12 +249,20 @@ go run . ~/some/repo # 로컬에서 실행
 macOS / Linux / Windows × amd64 / arm64 6가지를 빌드해 GitHub Release를 만들고,
 Homebrew cask를 이 저장소의 `Casks/`에, Scoop 매니페스트를 `bucket/`에 써서 `main`에 커밋합니다.
 
-이 저장소가 Homebrew tap과 Scoop bucket을 겸하므로 별도의 저장소나 추가 토큰이 필요 없습니다.
+이 저장소가 Homebrew tap과 Scoop bucket을 겸하므로 별도의 저장소가 필요 없습니다. cask와 매니페스트는 릴리스 App이 `main`에 push합니다. 릴리스 App은 직접 만드는 GitHub App으로, 이 저장소에만 설치하고 저장소 콘텐츠 읽기/쓰기 권한만 가지며, `main` 규칙 세트의 유일한 예외 대상입니다.
+
+### 릴리스 App 설정 (최초 1회)
+
+1. GitHub에서 새 App을 만듭니다. 권한은 Repository permissions → Contents: Read and write만 주고, webhook은 필요 없으므로 Active 체크를 해제하며, 자신의 계정에만 설치할 수 있게 합니다.
+2. App을 이 저장소에만 설치합니다.
+3. 비공개 키를 생성해 저장소 secret `APP_PRIVATE_KEY`로 저장합니다(`gh secret set APP_PRIVATE_KEY < 비공개키파일` 사용 가능). 저장한 뒤 로컬 비공개 키 파일은 삭제합니다.
+4. App의 Client ID를 저장소 변수 `APP_CLIENT_ID`로 저장합니다(`gh variable set APP_CLIENT_ID --body <Client ID>` 사용 가능).
+5. App을 `main` 규칙 세트 "main 合并前必须通过 CI"의 예외 대상으로 추가합니다(Settings → Rules → Rulesets → Bypass list, 방식은 Exempt).
 
 ### 주의 사항
 
-- 릴리스할 때마다 봇이 `chore: …` 커밋을 `main`에 push합니다. 다음에 push하기 전에 `git pull`하세요.
-- `main`에 브랜치 보호를 설정했다면 GitHub Actions의 push를 허용해야 합니다. 그렇지 않으면 cask / 매니페스트 업데이트가 실패합니다.
+- 릴리스할 때마다 릴리스 App이 `chore: …` 커밋 두 개(Homebrew cask와 Scoop 매니페스트 각각 하나)를 `main`에 push합니다. 다음에 push하기 전에 `git pull`하세요.
+- `main`에는 CI 통과를 필수로 하는 규칙 세트가 있고, 예외 대상은 릴리스 App뿐입니다. 릴리스 App을 설정하지 않으면 릴리스는 테스트와 빌드 전에 실패하고 Release는 만들어지지 않습니다.
 - `Casks/`와 `bucket/`은 자동 생성되므로 직접 수정하지 마세요.
 
 ### 릴리스 방법

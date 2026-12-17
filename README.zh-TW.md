@@ -249,12 +249,20 @@ go run . ~/some/repo # 在本機執行
 會編譯 macOS / Linux / Windows × amd64 / arm64 六個版本、建立 GitHub Release，
 並把 Homebrew cask 寫進本儲存庫的 `Casks/`、Scoop 清單寫進 `bucket/`，提交到 `main`。
 
-本儲存庫同時就是 Homebrew tap 和 Scoop bucket，不需要另外建立儲存庫，也不需要額外的 token。
+本儲存庫同時就是 Homebrew tap 和 Scoop bucket，不需要另外建立儲存庫；cask 和清單由發佈 App 推送到 `main`。發佈 App 是你自行建立的 GitHub App，只安裝在本儲存庫、只有儲存庫內容讀寫權限，是 `main` 規則集唯一的豁免對象。
+
+### 設定發佈 App（只需一次）
+
+1. 在 GitHub 新建 App：權限只給 Repository permissions → Contents: Read and write，不需要 webhook（取消勾選 Active），只允許安裝在自己的帳號。
+2. 把 App 只安裝到本儲存庫。
+3. 產生私鑰，存成儲存庫 secret `APP_PRIVATE_KEY`（可用 `gh secret set APP_PRIVATE_KEY < 私鑰檔案`），存好後刪掉本機私鑰檔案。
+4. 把 App 的 Client ID 存成儲存庫變數 `APP_CLIENT_ID`（可用 `gh variable set APP_CLIENT_ID --body <Client ID>`）。
+5. 把 App 加為 `main` 規則集「main 合并前必须通过 CI」的豁免對象（Settings → Rules → Rulesets → Bypass list，方式選 Exempt）。
 
 ### 注意
 
-- 每次發佈後機器人會往 `main` 推送一個 `chore: …` 提交，本機下次推送前請先 `git pull`。
-- 如果 `main` 有分支保護，需要允許 GitHub Actions 推送，否則 cask / 清單更新會失敗。
+- 每次發佈後發佈 App 會往 `main` 推送兩個 `chore: …` 提交（Homebrew cask 和 Scoop 清單各一個），本機下次推送前請先 `git pull`。
+- `main` 有必過 CI 的規則集，豁免對象只有發佈 App；沒設定好發佈 App 時，發佈會在測試和編譯之前失敗，不會建立 Release。
 - `Casks/` 和 `bucket/` 是自動產生的，請不要手動修改。
 
 ### 每次發佈
