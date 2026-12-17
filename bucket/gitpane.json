@@ -1,19 +1,19 @@
 {
-    "version": "0.23.1",
+    "version": "0.23.2",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/0xBB2B/gitpane/releases/download/v0.23.1/gitpane_0.23.1_windows_amd64.zip",
+            "url": "https://github.com/0xBB2B/gitpane/releases/download/v0.23.2/gitpane_0.23.2_windows_amd64.zip",
             "bin": [
                 "gitpane.exe"
             ],
-            "hash": "331f04d251daf363fad7cc8d616691dfb7ddf301973d687e321f752d1dfe536f"
+            "hash": "b348b001d59737385eb03b310d4d4b808c5113aa54258ab5b683a68b24d756ca"
         },
         "arm64": {
-            "url": "https://github.com/0xBB2B/gitpane/releases/download/v0.23.1/gitpane_0.23.1_windows_arm64.zip",
+            "url": "https://github.com/0xBB2B/gitpane/releases/download/v0.23.2/gitpane_0.23.2_windows_arm64.zip",
             "bin": [
                 "gitpane.exe"
             ],
-            "hash": "3948d01317e4b6aba61f150d626084bb1f8f771b3815680fd245f4b12e8f1116"
+            "hash": "7646b24cda2148ba1eae6f4a80095e03f080c73aa6e159c30e9e83654afb2e47"
         }
     },
     "homepage": "https://gitpane.0xbb.me/",
