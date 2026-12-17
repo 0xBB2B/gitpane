@@ -281,6 +281,9 @@ func (m Model) View() string {
 	if m.showHelp {
 		return m.viewHelp()
 	}
+	if m.cfg.open {
+		return m.viewConfig()
+	}
 	if m.repoPicking {
 		return m.viewRepoPicker()
 	}
@@ -761,6 +764,41 @@ func (m Model) viewDetail(g geom) []string {
 	return out
 }
 
+func (m Model) statusTail() [][2]string {
+	tail := [][2]string{{"C", i18n.T("配置")}, {"?", i18n.T("帮助")}}
+	if m.workspace != "" {
+		tail = append([][2]string{{"o", i18n.T("仓库")}}, tail...)
+	}
+	if !m.opts.Embed {
+		tail = append(tail, [2]string{"q", i18n.T("退出")})
+	}
+	return tail
+}
+
+// statusConfigHit 判断状态栏上的列 x 是不是「C 配置」；状态栏显示消息、输入框时没有这一项。
+func (m Model) statusConfigHit(x int) bool {
+	if m.committing || m.tagging || m.busy != "" || m.msg != "" {
+		return false
+	}
+	tail := m.statusTail()
+	entryW := func(k [2]string) int { return lipgloss.Width(k[0]) + lipgloss.Width(k[1]) + 5 }
+	total := 0
+	for _, k := range tail {
+		total += entryW(k)
+	}
+	x0 := m.w - total
+	if total+2 > m.w {
+		x0 = 1 // 右侧放不下时 rightAlign 把它从第 2 列起画
+	}
+	for _, k := range tail {
+		if k[0] == "C" {
+			return x >= x0 && x < x0+entryW(k)
+		}
+		x0 += entryW(k)
+	}
+	return false
+}
+
 func (m Model) viewStatus() string {
 	switch {
 	case m.committing, m.tagging:
@@ -798,13 +836,7 @@ func (m Model) viewStatus() string {
 	if m.tab == tabGraph {
 		keys = [][2]string{{"b", i18n.T("切换分支")}, {i18n.T("右键"), i18n.T("更多操作")}}
 	}
-	tail := [][2]string{{"?", i18n.T("帮助")}}
-	if m.workspace != "" {
-		tail = append([][2]string{{"o", i18n.T("仓库")}}, tail...)
-	}
-	if !m.opts.Embed {
-		tail = append(tail, [2]string{"q", i18n.T("退出")})
-	}
+	tail := m.statusTail()
 	kbd := lipgloss.NewStyle().Background(cSurface).Foreground(cSub)
 	render := func(ks [][2]string) []seg {
 		var s []seg
@@ -842,6 +874,7 @@ func (m Model) viewHelp() string {
 			{"r", i18n.T("立即刷新（平时每 2 秒自动刷新）")},
 			{"t", i18n.T("切换工作区（git worktree），不会执行 git switch")},
 			{"o", i18n.T("切换子目录里的仓库（启动目录不是仓库时）")},
+			{"C", i18n.T("查看 / 修改 git 配置（用户名、邮箱、远程）")},
 			{"< >", i18n.T("调整列表和详情的分隔线")},
 			{"=", i18n.T("恢复默认比例")},
 			{"?", i18n.T("打开 / 关闭帮助")},

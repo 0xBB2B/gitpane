@@ -147,7 +147,7 @@ func (m *Model) enterWorktree(path string) error {
 	m.detail, m.detailKey, m.detailOff = detailView{}, "", 0
 	m.collapsed = map[string]bool{}
 	m.committing, m.confirmKey = false, ""
-	m.input.Blur()
+	m.endTag()
 	return nil
 }
 

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/cursor"
 	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -19,6 +20,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.w, m.h = msg.Width, msg.Height
 		m.input.Width = max(10, m.w-14)
 		m.clampCursor()
+		if m.cfg.open {
+			m.cfgClamp()
+			if m.cfg.editing {
+				m.input.Width = m.cfgInputWidth()
+			}
+		}
+		if m.repoPicking {
+			m.repoClamp()
+		}
+		if m.wtPicking {
+			m.wtClamp()
+		}
+		if m.picking {
+			m.pickClamp()
+		}
 		return m, nil
 
 	case tickMsg:
@@ -88,6 +104,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case copiedMsg:
 		m.applyCopied(msg)
 		return m, nil
+
+	case cfgLoadedMsg:
+		m.applyConfigLoaded(msg)
+		return m, nil
+
+	case cfgRemoteDoneMsg:
+		cmd := m.applyRemoteDone(msg)
+		return m, cmd
 
 	case wtSumMsg:
 		if msg.gen == m.wtGen {
@@ -215,6 +239,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+		if m.cfg.open {
+			return m.handleConfigMouse(msg)
+		}
 		if m.menu.open {
 			return m.handleMenuMouse(msg)
 		}
@@ -238,6 +265,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+		if m.cfg.open {
+			return m.handleConfigKey(msg)
+		}
 		if m.menu.open {
 			return m.handleMenuKey(msg)
 		}
@@ -257,6 +287,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.handlePickKey(msg)
 		}
 		return m.handleKey(msg)
+
+	case cursor.BlinkMsg:
+		if m.committing || m.tagging || m.cfg.editing {
+			var cmd tea.Cmd
+			m.input, cmd = m.input.Update(msg)
+			return m, cmd
+		}
 	}
 	return m, nil
 }
@@ -394,6 +431,9 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		cmd := m.openRepoPicker()
+		return m, cmd
+	case "C":
+		cmd := m.openConfig()
 		return m, cmd
 	case "j", "down":
 		cmd := m.moveCursor(cur + 1)
@@ -561,6 +601,10 @@ func (m Model) handleMouse(ev tea.MouseMsg) (tea.Model, tea.Cmd) {
 	}
 	if ev.Action != tea.MouseActionPress || ev.Button != tea.MouseButtonLeft {
 		return m, nil
+	}
+	if ev.Y == m.h-1 && m.statusConfigHit(ev.X) {
+		cmd := m.openConfig()
+		return m, cmd
 	}
 	if m.startDrag(g, ev.X, ev.Y) {
 		m.sel = selState{} // 按在分隔线上是调整比例，不是选文字
@@ -839,7 +883,7 @@ func (m *Model) beginCommit() tea.Cmd {
 		}
 		return nil
 	}
-	m.committing = true
+	m.committing, m.confirmKey = true, ""
 	m.input.SetValue("")
 	m.input.Width = max(10, m.w-14)
 	return m.input.Focus()

@@ -366,7 +366,21 @@ func (r *Repo) Commit(msg string) (string, error) {
 
 // ---------------------------------------------------------------- 远程
 
+// hasBranchRemote 报告当前分支是否配置了上游（remote 可以是 "."，即本地分支）。
+func (r *Repo) hasBranchRemote() bool {
+	ref, err := r.git("symbolic-ref", "-q", "HEAD")
+	if err != nil {
+		return false
+	}
+	b := strings.TrimPrefix(strings.TrimSpace(ref), "refs/heads/")
+	v, err := r.git("config", "--get", "branch."+b+".remote")
+	return err == nil && strings.TrimSpace(v) != ""
+}
+
 func (r *Repo) Pull() (string, error) {
+	if _, err := r.defaultRemote(); err != nil && !r.hasBranchRemote() {
+		return "", err
+	}
 	out, err := r.gitSlow("pull", "--no-edit")
 	return lastLine(out), err
 }
@@ -376,19 +390,22 @@ func (r *Repo) Fetch() error {
 	return err
 }
 
-// Push 推送当前分支；没有上游时自动设置为 origin/<当前分支>。
-// Push 推送当前分支；--follow-tags 会顺带推送指向这些提交、远程还没有的附注标签
+// Push 推送当前分支；没有上游时自动设置上游：有 origin 用 origin，否则用第一个远程。
+// --follow-tags 会顺带推送指向这些提交、远程还没有的附注标签
 // （比如在 gitpane 里新打的标签），不会把其他不相干的标签都推上去。
 func (r *Repo) Push(st *Status) error {
-	if st != nil && st.Upstream == "" && !st.Detached {
-		remote, err := r.defaultRemote()
-		if err != nil {
-			return err
+	remote, err := r.defaultRemote()
+	if err != nil {
+		if st != nil && st.Upstream != "" {
+			_, err = r.gitSlow("push", "--follow-tags")
 		}
+		return err
+	}
+	if st != nil && st.Upstream == "" && !st.Detached {
 		_, err = r.gitSlow("push", "--follow-tags", "-u", remote, "HEAD")
 		return err
 	}
-	_, err := r.gitSlow("push", "--follow-tags")
+	_, err = r.gitSlow("push", "--follow-tags")
 	return err
 }
 

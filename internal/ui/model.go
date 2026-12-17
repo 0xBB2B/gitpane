@@ -132,6 +132,8 @@ type Model struct {
 
 	committing bool
 
+	cfg cfgState // git 配置面板
+
 	// 打标签（图谱里选中的提交）
 	tagging    bool
 	tagRev     string
@@ -139,8 +141,9 @@ type Model struct {
 	tagSuggest string
 	input      textinput.Model
 
-	confirmKey string
-	confirmAt  time.Time
+	confirmKey      string
+	openAfterConfig bool // 配置面板开着时扫描只找到一个仓库，面板关闭后再打开它
+	confirmAt       time.Time
 
 	menu menuState // 右键菜单
 

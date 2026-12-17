@@ -100,3 +100,40 @@ func TestTagCreateAndPush(t *testing.T) {
 		t.Fatal("推送分支时应该顺带推送 v1.1.0")
 	}
 }
+
+func TestPushTag_NoRemote(t *testing.T) {
+	r := openNoRemoteRepo(t)
+	if err := r.CreateTag("v0.1.0", "HEAD"); err != nil {
+		t.Fatal(err)
+	}
+	err := r.PushTag("v0.1.0")
+	if err == nil {
+		t.Fatal("没有远程时应该报错")
+	}
+	if got := Describe(err); got != noRemoteHint {
+		t.Fatalf("got %q want %q", got, noRemoteHint)
+	}
+}
+
+func TestPush_OriginWithoutUpstreamSetsUpstream(t *testing.T) {
+	isolateGitConfig(t)
+	dir, git := initFilesRepo(t)
+	bare := filepath.Join(t.TempDir(), "remote.git")
+	git(dir, "init", "-q", "--bare", "-b", "main", bare)
+	git(dir, "remote", "add", "origin", bare)
+	git(dir, "commit", "-q", "--allow-empty", "-m", "one")
+	r, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := r.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Push(st); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(git(dir, "rev-parse", "--abbrev-ref", "@{u}")); got != "origin/main" {
+		t.Fatalf("上游应为 origin/main，实际 %q", got)
+	}
+}

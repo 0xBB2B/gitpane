@@ -83,6 +83,8 @@ func (m *Model) applyScan(msg scanMsg) tea.Cmd {
 	m.repoCursor, m.repoOffset = 0, 0
 	m.repoClamp()
 	switch {
+	case m.repo == nil && len(m.repos) == 1 && m.cfg.open:
+		m.openAfterConfig = true
 	case m.repo == nil && len(m.repos) == 1:
 		return tea.Batch(m.switchRepo(0), m.summaryCmd(0))
 	case m.repo == nil && len(m.repos) > 1:
@@ -130,7 +132,7 @@ func (m *Model) switchRepo(i int) tea.Cmd {
 	m.detail, m.detailKey, m.detailOff = detailView{}, "", 0
 	m.collapsed, m.fileFold = map[string]bool{}, map[string]bool{}
 	m.committing, m.picking, m.confirmKey = false, false, ""
-	m.input.Blur()
+	m.endTag()
 	m.setMsg(lvOK, i18n.Tf("已打开 %s", m.repos[i].rel))
 	return m.refreshCmd()
 }
@@ -258,6 +260,9 @@ func (m Model) handleRepoKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.repoCursor += m.repoListH()
 	case "pgup":
 		m.repoCursor -= m.repoListH()
+	case "C":
+		cmd := m.openConfig()
+		return m, cmd
 	case "/":
 		m.repoFiltering = true
 	case "r":
@@ -352,7 +357,7 @@ func (m Model) viewRepoPicker() string {
 		lines = append(lines, paint(m.w, nil, sg("  / ", fg(cAccent).Bold(true)), sg(m.repoFilter+cursor, fg(cText)),
 			sg("   "+i18n.Tf("匹配 %d 个", len(vis)), fg(cFaint))))
 	} else {
-		lines = append(lines, paint(m.w, nil, sg(i18n.T("  ↑↓ 选择 · 回车或单击打开 · / 筛选 · r 重新扫描 · Esc 返回"), fg(cFaint))))
+		lines = append(lines, paint(m.w, nil, sg(i18n.T("  ↑↓ 选择 · 回车或单击打开 · / 筛选 · r 重新扫描 · Esc 返回 · C 配置"), fg(cFaint))))
 	}
 
 	h := m.repoListH()
