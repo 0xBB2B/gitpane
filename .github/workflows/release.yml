@@ -1,5 +1,5 @@
-# 推送 v* 标签（如 v0.1.0）时：跑测试 → GoReleaser 编译 6 个平台、建 GitHub Release、
-# 把 Homebrew cask（Casks/）和 Scoop 清单（bucket/）提交回本仓库的 main 分支。
+# 推送 v* 标签（如 v0.1.0）时：换出发版 App 的令牌 → 跑测试 → GoReleaser 编译 6 个平台、建 GitHub Release、
+# 用发版 App 的身份把 Homebrew cask（Casks/）和 Scoop 清单（bucket/）提交回本仓库的 main 分支。
 name: release
 
 on:
@@ -8,12 +8,22 @@ on:
       - "v*"
 
 permissions:
-  contents: write # 创建 Release、上传产物、提交 cask 和 Scoop 清单
+  contents: write # 用自带的 token 创建 Release、上传产物
 
 jobs:
   goreleaser:
     runs-on: ubuntu-latest
     steps:
+      # main 的规则集要求 CI 通过才能更新，只豁免发版 App；自带的 token 推不进 main。
+      # 放在最前面：换不出令牌就在测试和编译之前失败，不会先建出 Release。
+      - name: 换出发版 App 的令牌
+        id: release-app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-contents: write
+
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0 # changelog 需要完整历史
@@ -31,5 +41,5 @@ jobs:
           version: "~> v2"
           args: release --clean
         env:
-          # 只写本仓库，自带的 token 就够，不需要额外的 PAT
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_APP_TOKEN: ${{ steps.release-app.outputs.token }}

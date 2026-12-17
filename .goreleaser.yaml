@@ -57,7 +57,8 @@ release:
   prerelease: auto
 
 # Homebrew cask 和 Scoop 清单都写回本仓库（Casks/、bucket/ 目录），不需要单独的 tap / bucket 仓库。
-# 往本仓库提交用 workflow 自带的 GITHUB_TOKEN 即可，不需要额外的 PAT。
+# main 有必过 CI 的规则集，只豁免发版 App，所以这两处用发版 App 的令牌（release.yml 换出的 RELEASE_APP_TOKEN）推送，
+# 提交的作者和提交者由 GitHub 填成发版 App 的机器人并签名（use_github_app_token）。
 
 # macOS：
 #   brew tap 0xBB2B/gitpane https://github.com/0xBB2B/gitpane
@@ -72,9 +73,9 @@ homebrew_casks:
       owner: "0xBB2B"
       name: gitpane
       branch: main
+      token: "{{ .Env.RELEASE_APP_TOKEN }}"
     commit_author:
-      name: goreleaserbot
-      email: bot@goreleaser.com
+      use_github_app_token: true
     commit_msg_template: "chore: gitpane {{ .Tag }} 的 Homebrew cask"
     skip_upload: auto
     # 二进制没有 Apple 签名，安装后去掉隔离标记，否则 Gatekeeper 会拦住。
@@ -101,8 +102,8 @@ scoops:
       owner: "0xBB2B"
       name: gitpane
       branch: main
+      token: "{{ .Env.RELEASE_APP_TOKEN }}"
     commit_author:
-      name: goreleaserbot
-      email: bot@goreleaser.com
+      use_github_app_token: true
     commit_msg_template: "chore: gitpane {{ .Tag }} 的 Scoop 清单"
     skip_upload: auto
