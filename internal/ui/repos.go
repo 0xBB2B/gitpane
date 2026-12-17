@@ -83,6 +83,8 @@ func (m *Model) applyScan(msg scanMsg) tea.Cmd {
 	m.repoCursor, m.repoOffset = 0, 0
 	m.repoClamp()
 	switch {
+	case m.repo == nil && len(m.repos) == 1 && m.cfg.open:
+		m.openAfterConfig = true
 	case m.repo == nil && len(m.repos) == 1:
 		return tea.Batch(m.switchRepo(0), m.summaryCmd(0))
 	case m.repo == nil && len(m.repos) > 1:

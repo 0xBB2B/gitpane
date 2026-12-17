@@ -73,10 +73,10 @@ func readIdentity(ctx context.Context, dir string, inRepo bool, key string) (Ide
 	}
 	scope, value, _ := strings.Cut(out, "\t")
 	id.Effective = value
-	switch scope {
-	case "local":
+	switch {
+	case scope == "local" && value == id.Local:
 		id.Source = SourceLocal
-	case "global":
+	case scope == "global" && value == id.Global:
 		id.Source = SourceGlobal
 	default:
 		id.Source = SourceOther
@@ -115,14 +115,25 @@ func SetConfig(dir string, scope Scope, key, value string) error {
 	return err
 }
 
-// Remotes 按 git remote 的顺序列出远程，地址原样返回。
+// remoteNames 按行拆远程名；名字里可以有空格类字符。
+func remoteNames(out string) []string {
+	var names []string
+	for _, n := range strings.Split(out, "\n") {
+		if n != "" {
+			names = append(names, n)
+		}
+	}
+	return names
+}
+
+// Remotes 按 git remote 的顺序列出远程，地址取 get-url 的结果。
 func (r *Repo) Remotes() ([]Remote, error) {
 	out, err := r.git("remote")
 	if err != nil {
 		return nil, err
 	}
 	var remotes []Remote
-	for _, name := range strings.Fields(out) {
+	for _, name := range remoteNames(out) {
 		url, err := r.git("remote", "get-url", name)
 		if err != nil {
 			return nil, err
@@ -130,6 +141,12 @@ func (r *Repo) Remotes() ([]Remote, error) {
 		remotes = append(remotes, Remote{Name: name, URL: strings.TrimSpace(url)})
 	}
 	return remotes, nil
+}
+
+// RemoteRawURL 返回配置里写的原样地址，不按 insteadOf 展开。
+func (r *Repo) RemoteRawURL(name string) (string, error) {
+	out, err := r.git("config", "--get-all", "remote."+name+".url")
+	return firstLine(out), err
 }
 
 func (r *Repo) AddRemote(name, url string) error {

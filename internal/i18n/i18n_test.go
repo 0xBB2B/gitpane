@@ -179,3 +179,35 @@ func TestTKeepsSpaces(t *testing.T) {
 		t.Errorf("没有翻译时应返回原文，得到 %q", got)
 	}
 }
+
+func TestNewConfigTexts_Translated(t *testing.T) {
+	tests := []struct {
+		key  string
+		want map[Lang]string
+	}{
+		{"列表可能不是最新的，关掉面板再打开后再改", map[Lang]string{
+			ZhTW: "列表可能不是最新的，關掉面板再開啟後再改",
+			En:   "List may be out of date; close and reopen the panel before editing",
+			Ja:   "一覧が最新でない可能性があります。パネルを開き直してから編集してください",
+			Ko:   "목록이 최신이 아닐 수 있습니다. 패널을 닫았다 다시 연 뒤 수정하세요",
+		}},
+		{"读取失败", map[Lang]string{ZhTW: "讀取失敗", En: "unreadable", Ja: "読み込み失敗", Ko: "읽기 실패"}},
+		{"地址不能为空；要删除远程，先按 Esc 再按 x", map[Lang]string{
+			ZhTW: "位址不能為空；要刪除遠端，先按 Esc 再按 x",
+			En:   "URL can't be empty; to delete the remote, press Esc, then x",
+			Ja:   "URL を入力してください（リモート削除は Esc のあとに x）",
+			Ko:   "주소를 입력하세요 (원격을 삭제하려면 Esc 를 누른 뒤 x)",
+		}},
+	}
+	for _, tt := range tests {
+		for l, want := range tt.want {
+			t.Run(string(l)+"/"+tt.key, func(t *testing.T) {
+				Set(l)
+				defer Set(ZhCN)
+				if got := T(tt.key); got != want {
+					t.Errorf("T(%q) = %q；期望 %q", tt.key, got, want)
+				}
+			})
+		}
+	}
+}

@@ -883,7 +883,7 @@ func (m *Model) beginCommit() tea.Cmd {
 		}
 		return nil
 	}
-	m.committing = true
+	m.committing, m.confirmKey = true, ""
 	m.input.SetValue("")
 	m.input.Width = max(10, m.w-14)
 	return m.input.Focus()

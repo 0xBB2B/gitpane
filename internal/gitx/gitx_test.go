@@ -182,3 +182,80 @@ func TestPull_WithRemoteAndUpstream(t *testing.T) {
 		t.Fatalf("HEAD 应前进到 %s，实际 %s", want, got)
 	}
 }
+
+func openLocalUpstreamRepo(t *testing.T) *Repo {
+	t.Helper()
+	isolateGitConfig(t)
+	dir, git := initFilesRepo(t)
+	git(dir, "commit", "-q", "--allow-empty", "-m", "one")
+	git(dir, "checkout", "-q", "-b", "feature")
+	git(dir, "config", "branch.feature.remote", ".")
+	git(dir, "config", "branch.feature.merge", "refs/heads/main")
+	r, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestNoRemoteWithLocalUpstream_PullRunsGit(t *testing.T) {
+	r := openLocalUpstreamRepo(t)
+	if _, err := r.Pull(); err != nil {
+		t.Fatalf("没有远程但上游是本地分支时拉取应成功：%v", err)
+	}
+}
+
+func TestNoRemoteWithLocalUpstream_PushLeftToGit(t *testing.T) {
+	r := openLocalUpstreamRepo(t)
+	st, err := r.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Upstream == "" {
+		t.Fatal("测试前提：状态里应有上游")
+	}
+	if err := r.Push(st); err != nil && Describe(err) == noRemoteHint {
+		t.Fatalf("有上游时不应提示按 C 添加：%v", err)
+	}
+}
+
+func TestPush_FullWidthSpaceRemoteUsedWhole(t *testing.T) {
+	isolateGitConfig(t)
+	dir, git := initFilesRepo(t)
+	const name = "team\u3000mirror"
+	bare := filepath.Join(t.TempDir(), "mirror.git")
+	git(dir, "init", "-q", "--bare", "-b", "main", bare)
+	git(dir, "remote", "add", name, bare)
+	git(dir, "commit", "-q", "--allow-empty", "-m", "one")
+	r, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := r.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Push(st); err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+	if got := strings.TrimSpace(git(dir, "config", "branch.main.remote")); got != name {
+		t.Fatalf("上游远程应是 %q，实际 %q", name, got)
+	}
+}
+
+func TestNoRemoteWithLocalUpstream_PullWithSameNameTag(t *testing.T) {
+	isolateGitConfig(t)
+	dir, git := initFilesRepo(t)
+	git(dir, "commit", "-q", "--allow-empty", "-m", "one")
+	git(dir, "checkout", "-q", "-b", "feature")
+	git(dir, "config", "branch.feature.remote", ".")
+	git(dir, "config", "branch.feature.merge", "refs/heads/main")
+	git(dir, "tag", "feature")
+	r, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Pull(); err != nil {
+		t.Fatalf("存在同名标签时拉取也应照常执行 git pull：%v", err)
+	}
+}

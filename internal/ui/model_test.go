@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -466,6 +467,59 @@ func TestInputCtrlVLeavesContentUnchanged(t *testing.T) {
 			}
 			if m.input.Err != nil {
 				t.Fatalf("按 ctrl+v 后输入框不应记下剪贴板错误：%v", m.input.Err)
+			}
+		})
+	}
+}
+
+func newDiscardModel(t *testing.T) (Model, string) {
+	t.Helper()
+	m := newRepoModel(t)
+	dir := m.repo.Root
+	putFile(t, dir, "a.txt", []byte("one\n"))
+	gitIn(t, dir, "add", "a.txt")
+	gitIn(t, dir, "commit", "-q", "-m", "one")
+	putFile(t, dir, "a.txt", []byte("two\n"))
+	putFile(t, dir, "b.txt", []byte("staged\n"))
+	gitIn(t, dir, "add", "b.txt")
+	m = drain(m, m.Init())
+	m = key(m, runes("2"))
+	for i := 0; i < 10; i++ {
+		if r, ok := m.currentRow(); ok && r.kind == rowFile && r.sec == secChanges {
+			return m, dir
+		}
+		m = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	}
+	t.Fatalf("测试前提：光标应落在「变更」下的文件上：\n%s", ansi.Strip(m.View()))
+	return m, dir
+}
+
+func TestDiscardConfirmDoesNotSurviveCommitInput(t *testing.T) {
+	for _, submit := range []bool{false, true} {
+		t.Run(fmt.Sprintf("提交=%v", submit), func(t *testing.T) {
+			m, dir := newDiscardModel(t)
+			m = key(m, runes("x"))
+			if !strings.Contains(ansi.Strip(m.View()), "再按一次 x") {
+				t.Fatalf("测试前提：第一次 x 应出现确认提示：\n%s", ansi.Strip(m.View()))
+			}
+			m = key(m, runes("c"))
+			if !m.committing {
+				t.Fatal("测试前提：按 c 应打开提交输入框")
+			}
+			if submit {
+				m = key(cfgType(m, "msg"), enter())
+			} else {
+				m = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+			}
+			if r, ok := m.currentRow(); !ok || r.kind != rowFile || r.sec != secChanges {
+				t.Fatalf("测试前提：光标应仍在「变更」下的文件上：%+v", r)
+			}
+			m = key(m, runes("x"))
+			if !strings.Contains(ansi.Strip(m.View()), "再按一次 x") {
+				t.Fatalf("输入之后第一次 x 应只显示确认提示：\n%s", ansi.Strip(m.View()))
+			}
+			if got, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(got) != "two\n" {
+				t.Fatalf("改动不应被放弃：%q", got)
 			}
 		})
 	}

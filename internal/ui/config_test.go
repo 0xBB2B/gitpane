@@ -1317,7 +1317,7 @@ func TestConfigRemoteEditAddress(t *testing.T) {
 		m, dir := newCfgRemoteRepo(t, "origin="+old)
 		m = key(cfgDown(cfgOpen(t, m), 4), enter())
 		m = key(cfgClear(m), enter())
-		if !strings.Contains(cfgLine(t, m, m.h-1), "✗ 地址不能为空，要删除远程请按 x") || !strings.Contains(cfgView(m), "✓ 保存地址") {
+		if !strings.Contains(cfgLine(t, m, m.h-1), "✗ 地址不能为空；要删除远程，先按 Esc 再按 x") || !strings.Contains(cfgView(m), "✓ 保存地址") {
 			t.Fatalf("应提示并仍在输入状态：\n%s", cfgView(m))
 		}
 		if got, _ := cfgGit(t, dir, "remote", "get-url", "origin"); got != old {
@@ -1632,5 +1632,500 @@ func TestConfigRemoteLateResultAfterReopenKeepsNewInput(t *testing.T) {
 				t.Fatalf("other 的地址不对：%q", got)
 			}
 		})
+	}
+}
+
+// beforeLast 去掉最后一行：最后一行的消息本身可以含「读取失败」。
+func beforeLast(view string) string {
+	i := strings.LastIndex(strings.TrimRight(view, "\n"), "\n")
+	if i < 0 {
+		return ""
+	}
+	return view[:i]
+}
+
+func cfgLast(m Model) string { return cfgLines(m)[m.h-1] }
+
+func TestConfigIdentityIncludeIfShowsOtherSource(t *testing.T) {
+	m, dir := newCfgRepo(t)
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inc := filepath.Join(t.TempDir(), "work.inc")
+	if err := os.WriteFile(inc, []byte("[user]\n\temail = work@x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	global := "[user]\n\temail = personal@x\n[includeIf \"gitdir:" + filepath.ToSlash(real) + "/\"]\n\tpath = " + filepath.ToSlash(inc) + "\n"
+	if err := os.WriteFile(os.Getenv("GIT_CONFIG_GLOBAL"), []byte(global), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m = cfgOpen(t, m)
+	title := cfgLineIdx(m, "邮箱  user.email")
+	if l := cfgLine(t, m, title); !strings.Contains(l, "生效值来自其他配置：work@x") {
+		t.Fatalf("标题行应写生效值来自其他配置：%q", l)
+	}
+	if l := cfgLine(t, m, title+2); !strings.Contains(l, "personal@x") || !strings.Contains(l, "已被其他配置覆盖") {
+		t.Fatalf("全局行应含「已被其他配置覆盖」：%q", l)
+	}
+	for _, i := range []int{title + 1, title + 2} {
+		if l := cfgLine(t, m, i); strings.Contains(l, "生效") || strings.Contains(l, "●") {
+			t.Fatalf("两行都不应是生效行：%q", l)
+		}
+	}
+}
+
+func TestConfigEditBlockedWhileLoading(t *testing.T) {
+	for _, byClick := range []bool{false, true} {
+		t.Run(fmt.Sprintf("点按钮=%v", byClick), func(t *testing.T) {
+			m, _ := newCfgRepo(t)
+			nm, load := m.Update(runes("C"))
+			m = nm.(Model)
+			if byClick {
+				m = cfgClickText(t, m, m.h-2, "✎ 修改")
+			} else {
+				m = cfgNoCmd(m, enter())
+			}
+			if v := cfgView(m); strings.Contains(v, "保存到") || !strings.Contains(cfgLast(m), "ℹ 还在读取配置，稍后再改") {
+				t.Fatalf("读取中应提示且不进入修改：\n%s", v)
+			}
+			m = drain(m, load)
+			m = key(m, enter())
+			if !strings.Contains(cfgLast(m), "user.name · 仓库级") {
+				t.Fatalf("读完后应能进入修改：%q", cfgLast(m))
+			}
+		})
+	}
+}
+
+func TestConfigEditBlockedWhileSaving(t *testing.T) {
+	m, dir := newCfgRepo(t)
+	m = key(cfgOpen(t, m), enter())
+	m = cfgType(m, "Gina")
+	nm, save := m.Update(enter())
+	m = nm.(Model)
+	m = cfgNoCmd(m, enter())
+	if v := cfgView(m); strings.Contains(v, "保存到") || !strings.Contains(cfgLast(m), "ℹ 还在读取配置，稍后再改") {
+		t.Fatalf("保存和重新读取没完成时应提示且不进入修改：\n%s", v)
+	}
+	m = drain(m, save)
+	if got, _ := cfgGit(t, dir, "config", "--local", "user.name"); got != "Gina" {
+		t.Fatalf("保存应照常完成，实际 %q", got)
+	}
+	m = key(m, enter())
+	if !strings.Contains(cfgLast(m), "user.name · 仓库级") {
+		t.Fatalf("完成后应能进入修改：%q", cfgLast(m))
+	}
+}
+
+func TestConfigLoadFailed(t *testing.T) {
+	const bad = "[user\n"
+	build := func(t *testing.T) (Model, string) {
+		m, _ := newCfgRepo(t)
+		global := os.Getenv("GIT_CONFIG_GLOBAL")
+		if err := os.WriteFile(global, []byte(bad), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return key(m, runes("C")), global
+	}
+	t.Run("列表显示", func(t *testing.T) {
+		m, _ := build(t)
+		if !strings.Contains(cfgLine(t, m, 0), "读取失败") {
+			t.Fatalf("第 1 行应写读取失败：%q", cfgLine(t, m, 0))
+		}
+		for _, k := range []string{"用户名  user.name", "邮箱  user.email", "远程  remote"} {
+			if l := cfgLine(t, m, cfgLineIdx(m, k)); !strings.Contains(l, "读取失败") {
+				t.Fatalf("%s 标题行应写读取失败：%q", k, l)
+			}
+		}
+		for _, k := range []string{"用户名  user.name", "邮箱  user.email"} {
+			title := cfgLineIdx(m, k)
+			loc, glo := cfgLine(t, m, title+1), cfgLine(t, m, title+2)
+			if !strings.Contains(loc, "仓库级") || !strings.Contains(glo, "全局") || strings.Contains(loc+glo, "（未设置）") || strings.Contains(loc+glo, "●") {
+				t.Fatalf("各层只显示层名：%q / %q", loc, glo)
+			}
+		}
+		if v := cfgView(m); strings.Contains(v, "没有远程") {
+			t.Fatalf("远程组下面不应有「没有远程」：\n%s", v)
+		}
+		if !strings.Contains(cfgLast(m), "bad config") {
+			t.Fatalf("最后一行应是 git 报错第一行：%q", cfgLast(m))
+		}
+	})
+	for _, byClick := range []bool{false, true} {
+		t.Run(fmt.Sprintf("不能修改 点按钮=%v", byClick), func(t *testing.T) {
+			m, global := build(t)
+			if byClick {
+				m = cfgClickText(t, m, m.h-2, "✎ 修改")
+			} else {
+				m = key(m, enter())
+			}
+			last := cfgLast(m)
+			if !strings.Contains(last, "✗ 读取配置失败，不能修改：") || !strings.Contains(last, "bad config") || strings.Contains(cfgView(m), "保存到") {
+				t.Fatalf("应提示不能修改且没有输入框：\n%s", cfgView(m))
+			}
+			if got, _ := os.ReadFile(global); string(got) != bad {
+				t.Fatalf("配置不应被改动：%q", got)
+			}
+		})
+	}
+}
+
+// cfgBreakReads 在 PATH 最前放一个 git 包装脚本；返回的函数调用之后，带 --show-scope 的 git 调用（重新读取身份）都会失败，其他命令照常。
+func cfgBreakReads(t *testing.T) (breakNow, restore func()) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("包装脚本在 Windows 下不可用")
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("没有 git")
+	}
+	bin, marker := t.TempDir(), filepath.Join(t.TempDir(), "break")
+	script := "#!/bin/sh\n" +
+		"if [ -e '" + marker + "' ]; then for a in \"$@\"; do if [ \"$a\" = --show-scope ]; then echo 'fatal: bad config line 1' >&2; exit 128; fi; done; fi\n" +
+		"exec '" + realGit + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return func() {
+			if err := os.WriteFile(marker, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, func() {
+			if err := os.Remove(marker); err != nil {
+				t.Fatal(err)
+			}
+		}
+}
+
+func TestConfigSavedButReloadFailed(t *testing.T) {
+	m, dir := newCfgRepo(t)
+	global := os.Getenv("GIT_CONFIG_GLOBAL")
+	cfgGit(t, dir, "config", "--global", "user.email", "keep@x")
+	breakNow, _ := cfgBreakReads(t)
+	m = key(cfgDown(cfgOpen(t, m), 1), enter())
+	m = cfgType(m, "Gina")
+	breakNow()
+	m = key(m, enter())
+	if last := cfgLast(m); !strings.HasPrefix(strings.TrimSpace(last), "✗ 已保存，但重新读取失败：") || !strings.Contains(last, "bad config") {
+		t.Fatalf("应提示已保存但重新读取失败：%q", last)
+	}
+	if got, _ := os.ReadFile(global); !strings.Contains(string(got), "Gina") {
+		t.Fatalf("新值应已写进全局配置：%q", got)
+	}
+	if v := cfgView(m); !strings.Contains(v, "keep@x") || strings.Contains(beforeLast(v), "读取失败") {
+		t.Fatalf("列表应保持保存前的样子：\n%s", v)
+	}
+}
+
+const staleHint = "ℹ 列表可能不是最新的，关掉面板再打开后再改"
+
+func TestConfigEditBlockedAfterReloadFailed(t *testing.T) {
+	tests := []struct {
+		name    string
+		down    int
+		byClick bool
+		want    string
+	}{
+		{"用户名行回车", 1, false, "user.name · 全局"},
+		{"用户名行点按钮", 1, true, "user.name · 全局"},
+		{"邮箱行回车", 3, false, "user.email · 全局"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, dir := newCfgRepo(t)
+			cfgGit(t, dir, "config", "--global", "user.email", "keep@x")
+			breakNow, restore := cfgBreakReads(t)
+			m = key(cfgDown(cfgOpen(t, m), 1), enter())
+			m = cfgType(m, "Gina")
+			breakNow()
+			m = key(m, enter())
+			m = cfgDown(m, tt.down-1)
+			if tt.byClick {
+				m = cfgClickText(t, m, m.h-2, "✎ 修改")
+			} else {
+				m = key(m, enter())
+			}
+			if v := cfgView(m); !strings.Contains(cfgLast(m), staleHint) || strings.Contains(v, "保存到") {
+				t.Fatalf("应提示列表可能不是最新的且没有输入框：\n%s", v)
+			}
+			restore()
+			m = cfgOpen(t, cfgEsc(m))
+			m = cfgDown(m, tt.down)
+			m = key(m, enter())
+			if !strings.Contains(cfgLast(m), tt.want) {
+				t.Fatalf("重开面板后应能进入修改：%q", cfgLast(m))
+			}
+		})
+	}
+}
+
+func TestConfigRemoteDoneButReloadFailed(t *testing.T) {
+	tests := []struct {
+		name      string
+		remote    []string
+		start     func(m Model) Model
+		submit    tea.KeyMsg
+		want      string
+		onRemote  bool
+		wantRemot string
+		check     func(t *testing.T, dir string)
+	}{
+		{"删除", []string{"origin=https://h/o.git", "upstream=https://h/u.git"}, func(m Model) Model {
+			return key(cfgDown(m, 5), runes("x"))
+		}, runes("x"), "✗ 已删除远程 upstream，但重新读取失败：", true, "origin", func(t *testing.T, dir string) {
+			if strings.Contains(cfgRemotes(t, dir), "upstream") {
+				t.Fatal("upstream 应已删除")
+			}
+		}},
+		{"新增", nil, func(m Model) Model {
+			return cfgType(key(key(m, runes("a")), enter()), "https://h/o.git")
+		}, enter(), "✗ 已新增远程 origin，但重新读取失败：", false, "origin", func(t *testing.T, dir string) {
+			if cfgRemotes(t, dir) != "origin" {
+				t.Fatal("origin 应已新增")
+			}
+		}},
+		{"改地址", []string{"origin=https://h/o.git"}, func(m Model) Model {
+			return cfgType(cfgClear(key(cfgDown(m, 4), enter())), "https://h/new.git")
+		}, enter(), "✗ 已修改远程 origin 的地址，但重新读取失败：", true, "origin", func(t *testing.T, dir string) {
+			if got, _ := cfgGit(t, dir, "remote", "get-url", "origin"); got != "https://h/new.git" {
+				t.Fatalf("地址应已更新：%q", got)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			breakNow, _ := cfgBreakReads(t)
+			m, dir := newCfgRemoteRepo(t, tt.remote...)
+			cfgGit(t, dir, "config", "--global", "user.name", "Gina")
+			m = tt.start(cfgOpen(t, m))
+			if !strings.Contains(cfgView(m), "Gina") {
+				t.Fatalf("测试前提：应显示 Gina：\n%s", cfgView(m))
+			}
+			nm, c := m.Update(tt.submit)
+			m = nm.(Model)
+			breakNow()
+			m = drain(m, c)
+			last := cfgLast(m)
+			if !strings.HasPrefix(strings.TrimSpace(last), tt.want) || !strings.Contains(last, "bad config") {
+				t.Fatalf("最后一行应以 %q 开头并含报错：%q", tt.want, last)
+			}
+			if v := cfgView(m); !strings.Contains(v, "Gina") || strings.Contains(beforeLast(v), "读取失败") {
+				t.Fatalf("列表里的值应仍在、不出现读取失败：\n%s", v)
+			}
+			tt.check(t, dir)
+			remotes := cfgRemotes(t, dir)
+			keys := []tea.KeyMsg{runes("a"), enter()}
+			if tt.onRemote {
+				keys = append(keys, runes("x"), runes("x"))
+			}
+			for _, k := range keys {
+				m = key(m, k)
+				if v := cfgView(m); !strings.Contains(cfgLast(m), staleHint) || strings.Contains(v, "保存") || strings.Contains(v, "再按一次") {
+					t.Fatalf("按 %v 应只提示列表可能不是最新的：\n%s", k, v)
+				}
+				if cfgRemotes(t, dir) != remotes {
+					t.Fatalf("远程不应变化：%q -> %q", remotes, cfgRemotes(t, dir))
+				}
+			}
+		})
+	}
+}
+
+func TestConfigRemoteMultiURLPrefillsFirst(t *testing.T) {
+	m, dir := newCfgRemoteRepo(t, "origin=https://h/first.git")
+	cfgGit(t, dir, "config", "--add", "remote.origin.url", "https://h/second.git")
+	m = cfgDown(cfgOpen(t, m), 4)
+	if !strings.Contains(cfgView(m), "https://h/first.git") {
+		t.Fatalf("测试前提：列表应显示第一条：\n%s", cfgView(m))
+	}
+	m = key(m, enter())
+	if last := cfgLast(m); !strings.Contains(last, "https://h/first.git") || strings.Contains(last, "second") {
+		t.Fatalf("输入框应预填列表显示的第一条地址：%q", last)
+	}
+}
+
+func TestConfigDeleteConfirmDoesNotSurviveInput(t *testing.T) {
+	steps := []struct {
+		name string
+		do   func(t *testing.T, m Model) Model
+	}{
+		{"改地址后取消", func(t *testing.T, m Model) Model { return cfgEsc(key(m, enter())) }},
+		{"改地址并保存", func(t *testing.T, m Model) Model {
+			return key(cfgType(cfgClear(key(m, enter())), "https://h/new.git"), enter())
+		}},
+		{"按 a 新增后取消", func(t *testing.T, m Model) Model { return cfgEsc(key(m, runes("a"))) }},
+		{"到身份行改用户名再回来", func(t *testing.T, m Model) Model {
+			m = key(cfgDown(m, 0), tea.KeyMsg{Type: tea.KeyUp})
+			m = cfgEsc(key(m, enter()))
+			return key(m, tea.KeyMsg{Type: tea.KeyDown})
+		}},
+	}
+	for _, s := range steps {
+		t.Run(s.name, func(t *testing.T) {
+			m, dir := newCfgTwoRemotes(t)
+			m = key(m, runes("x"))
+			if !strings.Contains(cfgLast(m), confirmUpstream) {
+				t.Fatalf("测试前提：第一次 x 应出现确认提示：%q", cfgLast(m))
+			}
+			m = s.do(t, m)
+			if !strings.Contains(cfgView(m), "upstream") {
+				t.Fatalf("测试前提：光标应回到远程列表：\n%s", cfgView(m))
+			}
+			m = key(m, runes("x"))
+			if !strings.Contains(cfgLast(m), confirmUpstream) || !strings.Contains(cfgRemotes(t, dir), "upstream") {
+				t.Fatalf("输入之后第一次 x 应只显示确认提示：%q", cfgLast(m))
+			}
+		})
+	}
+}
+
+func TestConfigRemoteInsteadOfKeepsRawURL(t *testing.T) {
+	m, dir := newCfgRemoteRepo(t, "origin=gh:team/repo")
+	cfgGit(t, dir, "config", "--global", "url.git@github.com:.insteadOf", "gh:")
+	m = cfgDown(cfgOpen(t, m), 4)
+	if !strings.Contains(cfgView(m), "git@github.com:team/repo") {
+		t.Fatalf("列表应显示展开后的地址：\n%s", cfgView(m))
+	}
+	m = key(m, enter())
+	if last := cfgLast(m); !strings.Contains(last, "gh:team/repo") || strings.Contains(last, "git@github.com:") {
+		t.Fatalf("输入框应预填原始地址：%q", last)
+	}
+	m = key(m, enter())
+	if got, _ := cfgGit(t, dir, "config", "remote.origin.url"); got != "gh:team/repo" {
+		t.Fatalf("原样回车后存储的地址应不变，实际 %q", got)
+	}
+}
+
+func TestConfigRemoteEmptyURLHint(t *testing.T) {
+	tests := []struct {
+		lang i18n.Lang
+		want string
+	}{
+		{i18n.ZhCN, "✗ 地址不能为空；要删除远程，先按 Esc 再按 x"},
+		{i18n.ZhTW, "✗ 位址不能為空；要刪除遠端，先按 Esc 再按 x"},
+		{i18n.En, "✗ URL can't be empty; to delete the remote, press Esc, then x"},
+		{i18n.Ja, "✗ URL を入力してください（リモート削除は Esc のあとに x）"},
+		{i18n.Ko, "✗ 주소를 입력하세요 (원격을 삭제하려면 Esc 를 누른 뒤 x)"},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.lang), func(t *testing.T) {
+			m, _ := newCfgRemoteRepo(t, "origin=https://h/o.git")
+			m = cfgDown(cfgOpen(t, m), 4)
+			i18n.Set(tt.lang)
+			t.Cleanup(func() { i18n.Set(i18n.ZhCN) })
+			m = key(m, enter())
+			m = key(cfgClear(m), enter())
+			if last := cfgLast(m); !strings.Contains(last, tt.want) {
+				t.Fatalf("输入行应含 %q：%q", tt.want, last)
+			}
+		})
+	}
+}
+
+func TestConfigRemoteDeleteConfirmFitsEightyColumns(t *testing.T) {
+	tests := []struct {
+		lang i18n.Lang
+		want string
+	}{
+		{i18n.En, "Delete %s and its remote-tracking branches? Press x again to confirm"},
+		{i18n.Ja, "%s とそのリモート追跡ブランチを削除しますか？ もう一度 x で確定"},
+		{i18n.Ko, "%s 및 원격 추적 브랜치를 삭제할까요? x 를 다시 눌러 확인"},
+	}
+	for _, tt := range tests {
+		for _, name := range []string{"origin", "upstream"} {
+			t.Run(string(tt.lang)+"/"+name, func(t *testing.T) {
+				m, _ := newCfgTwoRemotes(t)
+				m = send(m, tea.WindowSizeMsg{Width: 80, Height: 30})
+				if name == "origin" {
+					m = key(m, tea.KeyMsg{Type: tea.KeyUp})
+				}
+				i18n.Set(tt.lang)
+				t.Cleanup(func() { i18n.Set(i18n.ZhCN) })
+				m = key(m, runes("x"))
+				want := fmt.Sprintf(tt.want, name)
+				if last := cfgLast(m); !strings.Contains(last, want) {
+					t.Fatalf("80 列下最后一行应完整显示 %q：%q", want, last)
+				}
+			})
+		}
+	}
+}
+
+func TestConfigRemoteInputIgnoresTypingWhilePending(t *testing.T) {
+	m, _ := newCfgRemoteRepo(t)
+	m = key(key(cfgOpen(t, m), runes("a")), enter())
+	m = cfgType(m, "https://h/o.git")
+	nm, done := m.Update(enter())
+	m = nm.(Model)
+	before := cfgLast(m)
+	m = cfgType(m, "zzz")
+	if got := cfgLast(m); got != before {
+		t.Fatalf("操作进行中输入框不应接受打字：%q -> %q", before, got)
+	}
+	m = cfgEsc(m)
+	if strings.Contains(cfgView(m), "✓ 新增远程") {
+		t.Fatalf("Esc 应仍可退出输入：\n%s", cfgView(m))
+	}
+	_ = drain(m, done)
+}
+
+func TestConfigRemoteLateResultAfterSwitchRepoNotShown(t *testing.T) {
+	tests := []struct {
+		name, remote, hidden string
+	}{
+		{"成功的结果", "origin", "已新增远程"},
+		{"失败的结果", "bad name", "not a valid remote name"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := newCfgPicker(t)
+			m = key(m, enter())
+			m = key(cfgOpen(t, m), runes("a"))
+			m = cfgType(cfgClear(m), tt.remote)
+			m = key(m, enter())
+			m = cfgType(m, "https://h/o.git")
+			nm, done := m.Update(enter())
+			m = nm.(Model)
+			m = cfgEsc(cfgEsc(m))
+			m = key(key(key(m, runes("o")), tea.KeyMsg{Type: tea.KeyDown}), enter())
+			if m.repo == nil || filepath.Base(m.repo.Root) != "beta" {
+				t.Fatalf("测试前提：应已切到 beta：%+v", m.repo)
+			}
+			m = drain(m, done)
+			if v := cfgView(m); strings.Contains(v, tt.hidden) {
+				t.Fatalf("切换仓库后不应显示上一个仓库的结果 %q：\n%s", tt.hidden, v)
+			}
+		})
+	}
+}
+
+func TestConfigAddRemoteBlockedWhileLoading(t *testing.T) {
+	m, dir := newCfgRepo(t)
+	nm, load := m.Update(runes("C"))
+	m = cfgNoCmd(nm.(Model), runes("a"))
+	if v := cfgView(m); strings.Contains(v, "✓ 下一步") || !strings.Contains(cfgLast(m), "ℹ 还在读取配置，稍后再改") {
+		t.Fatalf("读取中按 a 应提示且没有输入框：\n%s", v)
+	}
+	_ = drain(m, load)
+	if cfgRemotes(t, dir) != "" {
+		t.Fatal("不应有远程")
+	}
+}
+
+func TestConfigAddRemoteBlockedAfterLoadFailed(t *testing.T) {
+	m, dir := newCfgRepo(t)
+	if err := os.WriteFile(os.Getenv("GIT_CONFIG_GLOBAL"), []byte("[user\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m = key(key(m, runes("C")), runes("a"))
+	last := cfgLast(m)
+	if v := cfgView(m); strings.Contains(v, "✓ 下一步") || !strings.HasPrefix(strings.TrimSpace(last), "✗ 读取配置失败，不能修改：") {
+		t.Fatalf("读取失败后按 a 应提示且没有输入框：\n%s", v)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, ".git", "config")); strings.Contains(string(got), "[remote") {
+		t.Fatalf("远程不应变化：%q", got)
 	}
 }

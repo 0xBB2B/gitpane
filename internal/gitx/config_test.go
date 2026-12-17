@@ -411,3 +411,63 @@ func TestRemoveRemote_Missing(t *testing.T) {
 		t.Errorf("Describe = %q", got)
 	}
 }
+
+func TestReadIdentity_IncludedFileOverridesLayerValue(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, global, dir string, git func(dir string, args ...string) string, inc string)
+		check func(t *testing.T, id Identity)
+	}{
+		{"全局被 includeIf 包含的文件覆盖", func(t *testing.T, global, dir string, git func(dir string, args ...string) string, inc string) {
+			real, err := filepath.EvalSymlinks(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := "[user]\n\temail = personal@x\n[includeIf \"gitdir:" + filepath.ToSlash(real) + "/\"]\n\tpath = " + filepath.ToSlash(inc) + "\n"
+			writeFile(t, global, []byte(cfg))
+		}, func(t *testing.T, id Identity) {
+			if id.Global != "personal@x" {
+				t.Errorf("Global = %q; want personal@x", id.Global)
+			}
+		}},
+		{"仓库级被 include 的文件覆盖", func(t *testing.T, global, dir string, git func(dir string, args ...string) string, inc string) {
+			git(dir, "config", "--local", "user.email", "local@x")
+			git(dir, "config", "--local", "include.path", inc)
+		}, func(t *testing.T, id Identity) {
+			if id.Local != "local@x" {
+				t.Errorf("Local = %q; want local@x", id.Local)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			global := isolateGitConfig(t)
+			_, dir, git := openConfigRepo(t)
+			inc := filepath.Join(t.TempDir(), "work.inc")
+			writeFile(t, inc, []byte("[user]\n\temail = work@x\n"))
+			tt.setup(t, global, dir, git, inc)
+			_, email, err := ReadIdentity(dir, true)
+			if err != nil {
+				t.Fatalf("ReadIdentity: %v", err)
+			}
+			if email.Effective != "work@x" || email.Source != SourceOther {
+				t.Errorf("got %+v; want effective=work@x source=SourceOther", email)
+			}
+			tt.check(t, email)
+		})
+	}
+}
+
+func TestRemotes_FullWidthSpaceInName(t *testing.T) {
+	isolateGitConfig(t)
+	r, dir, git := openConfigRepo(t)
+	const name = "team\u3000mirror"
+	git(dir, "remote", "add", name, "https://example.com/m.git")
+	got, err := r.Remotes()
+	if err != nil {
+		t.Fatalf("Remotes: %v", err)
+	}
+	if len(got) != 1 || got[0].Name != name || got[0].URL != "https://example.com/m.git" {
+		t.Fatalf("got %+v; want one remote %q", got, name)
+	}
+}

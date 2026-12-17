@@ -67,16 +67,16 @@ func (r *Repo) defaultRemote() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	remote := firstLine(remotes)
-	if remote == "" {
+	names := remoteNames(remotes)
+	if len(names) == 0 {
 		return "", errors.New(i18n.T("没有配置远程仓库，按 C 添加"))
 	}
-	for _, rm := range strings.Fields(remotes) {
+	for _, rm := range names {
 		if rm == "origin" {
-			remote = "origin"
+			return rm, nil
 		}
 	}
-	return remote, nil
+	return names[0], nil
 }
 
 // PushTag 把一个标签推送到远程。
