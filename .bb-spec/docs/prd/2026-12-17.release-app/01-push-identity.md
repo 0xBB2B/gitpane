@@ -38,6 +38,8 @@ date: 2026-12-17
 - C4：Homebrew cask 和 Scoop 清单两个提交都用发版 App 的令牌推到 main，作者是发版 App 的机器人身份；提交说明照旧是「chore: gitpane <标签> 的 Homebrew cask」和「chore: gitpane <标签> 的 Scoop 清单」，写入的目录照旧是 `Casks/` 和 `bucket/`。
 - C5：其余发版行为不变：先跑 `go test ./...`；编译 macOS / Linux / Windows × amd64 / arm64 六个版本；建 GitHub Release、上传产物；带 `-rc`、`-beta` 等后缀的标签标成预发布，并且不推安装清单。
 - C6：main 规则集「main 合并前必须通过 CI」的豁免对象只有发版 App 一个，豁免方式是 `exempt`；四个必过检查（`test (ubuntu-latest)`、`test (windows-latest)`、`test (macos-latest)`、`goreleaser-check`）和「不要求先同步最新」都不变。
+- C7：发版任务里的每个 Action（换令牌、checkout、setup-go、GoReleaser）都钉在完整的 40 位提交号上，行尾注释写对应版本号；任何一个都不用可变的版本标签。同一任务里的 Action 能读到发版 App 的私钥和令牌，标签被改指就能绕过规则集写 main 或偷走私钥。发版任务也不恢复其他 workflow 建的 Go 缓存，防止被篡改的缓存带进这个任务。
+- C8：发版任务最长跑 30 分钟，超时就以失败结束。发版 App 令牌 1 小时过期，任务必须在过期前结束，不能留下 Release 已建、安装清单推不上去的半成品。
 
 ## 验收
 - [ ] C1：发版流程里，换令牌这一步排在测试和编译步骤之前，用的是 `APP_CLIENT_ID` 变量和 `APP_PRIVATE_KEY` secret。
@@ -46,6 +48,8 @@ date: 2026-12-17
 - [ ] C4：Homebrew cask 和 Scoop 两段配置都用发版 App 令牌推送、使用 App 自己的提交身份；提交说明模板、目录、分支和改动前一样。
 - [ ] C5：测试步骤、六个编译目标、预发布判断、`skip_upload: auto` 和改动前一样；`goreleaser check` 通过。
 - [ ] C6：`gh api repos/0xBB2B/gitpane/rulesets/<id>` 显示 `bypass_actors` 只有发版 App（`actor_type` 是 `Integration`、`bypass_mode` 是 `exempt`），`required_status_checks` 是四个检查，`strict_required_status_checks_policy` 是 `false`。
+- [ ] C7：`release.yml` 里所有 `uses:` 都是 `<owner>/<repo>@<40 位十六进制提交号>` 加行尾 `# v<版本号>` 注释，没有 `@v3`、`@v6`、`@v7` 这类标签写法；setup-go 步骤设了 `cache: false`。
+- [ ] C8：`release.yml` 的发版任务有 `timeout-minutes: 30`。
 
 ## 验证路径
 1. 合并前：跑 `goreleaser check` → 通过。

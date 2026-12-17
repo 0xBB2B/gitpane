@@ -12,7 +12,7 @@
   - 用途：发版时把发版 App 的私钥换成短期安装令牌，交给 GoReleaser 推送 `Casks/` 和 `bucket/`
   - 现有手段为什么不够：workflow 自带的 GITHUB_TOKEN 是 GitHub Actions 机器人的身份，个人仓库不能把它设为规则集豁免（API 返回 422）
   - 替代方案为什么不选：自己写脚本签名，签名和令牌作废都要自己实现和测试，容易出错
-  - 版本策略：最新稳定大版本，写 `@v3`（官方仓库最新是 v3.4.0，2026-11-18 发布），和项目里其他 Action 写大版本号的做法一致
+  - 版本策略：用最新稳定版 v3.4.0（2026-11-18 发布），钉在完整提交号 `f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc` 上，行尾注释 `# v3.4.0`。这一步拿得到 App 私钥，可变的 `@v3` 标签被改指就能偷走私钥（推送前 ocr 审查后由用户决定，2026-12-17）
 
 ## 数据结构
 > /exec 收尾时从 plan「成品定义」搬入；/revise 改动时同步更新。
@@ -35,29 +35,33 @@ permissions:
 jobs:
   goreleaser:
     runs-on: ubuntu-latest
+    # 发版 App 令牌 1 小时过期，超时前结束，不会留下 Release 建了、安装清单推不上去的半成品
+    timeout-minutes: 30
     steps:
       # main 的规则集要求 CI 通过才能更新，只豁免发版 App；自带的 token 推不进 main。
       # 放在最前面：换不出令牌就在测试和编译之前失败，不会先建出 Release。
+      # 本任务能读到发版 App 的私钥和令牌，所有 Action 都钉在完整提交号上，防止上游标签被改指
       - name: 换出发版 App 的令牌
         id: release-app
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.APP_CLIENT_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
           permission-contents: write
 
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0 # changelog 需要完整历史
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
+          cache: false # 不恢复其他 workflow 建的 Go 缓存，防止被篡改的缓存带进能拿到令牌的任务
 
       - name: Test
         run: go test ./...
 
-      - uses: goreleaser/goreleaser-action@v7
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
           version: "~> v2"
