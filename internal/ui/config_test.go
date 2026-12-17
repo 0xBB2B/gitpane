@@ -12,6 +12,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/0xBB2B/gitpane/internal/i18n"
@@ -1774,6 +1775,11 @@ func TestConfigLoadFailed(t *testing.T) {
 // cfgBreakReads 在 PATH 最前放一个 git 包装脚本；返回的函数调用之后，带 --show-scope 的 git 调用（重新读取身份）都会失败，其他命令照常。
 func cfgBreakReads(t *testing.T) (breakNow, restore func()) {
 	t.Helper()
+	return cfgBreakReadsWith(t, "fatal: bad config line 1")
+}
+
+func cfgBreakReadsWith(t *testing.T, errText string) (breakNow, restore func()) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("包装脚本在 Windows 下不可用")
 	}
@@ -1783,7 +1789,7 @@ func cfgBreakReads(t *testing.T) (breakNow, restore func()) {
 	}
 	bin, marker := t.TempDir(), filepath.Join(t.TempDir(), "break")
 	script := "#!/bin/sh\n" +
-		"if [ -e '" + marker + "' ]; then for a in \"$@\"; do if [ \"$a\" = --show-scope ]; then echo 'fatal: bad config line 1' >&2; exit 128; fi; done; fi\n" +
+		"if [ -e '" + marker + "' ]; then for a in \"$@\"; do if [ \"$a\" = --show-scope ]; then echo '" + errText + "' >&2; exit 128; fi; done; fi\n" +
 		"exec '" + realGit + "' \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -2127,5 +2133,75 @@ func TestConfigAddRemoteBlockedAfterLoadFailed(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(filepath.Join(dir, ".git", "config")); strings.Contains(string(got), "[remote") {
 		t.Fatalf("远程不应变化：%q", got)
+	}
+}
+
+func TestConfigThemeDoesNotChangeLayout(t *testing.T) {
+	defer lipgloss.SetHasDarkBackground(lipgloss.HasDarkBackground())
+	screens := func(t *testing.T, dark bool) []string {
+		lipgloss.SetHasDarkBackground(dark)
+		m, _ := newCfgRemoteRepo(t, "origin=https://h/o.git")
+		m = cfgOpen(t, m)
+		list := cfgView(m)
+		m = key(m, enter())
+		return []string{list, cfgView(m)}
+	}
+	dark, light := screens(t, true), screens(t, false)
+	for i, name := range []string{"列表", "输入"} {
+		if dark[i] != light[i] {
+			t.Fatalf("%s状态：深浅主题的文字画面应完全相同\n深色：\n%s\n浅色：\n%s", name, dark[i], light[i])
+		}
+	}
+}
+
+func TestConfigRemoteKeysBlockedWhileReloading(t *testing.T) {
+	prepare := func(t *testing.T) (Model, string) {
+		m, dir := newCfgTwoRemotes(t)
+		m = key(m, runes("x"))
+		nm, c := m.Update(runes("x"))
+		m = nm.(Model)
+		nm, _ = m.Update(c())
+		m = nm.(Model)
+		if cfgRemotes(t, dir) != "origin" {
+			t.Fatalf("测试前提：upstream 应已删除：%q", cfgRemotes(t, dir))
+		}
+		return m, dir
+	}
+	acts := []struct {
+		name string
+		do   func(t *testing.T, m Model) Model
+	}{
+		{"回车", func(t *testing.T, m Model) Model { return cfgNoCmd(m, enter()) }},
+		{"x", func(t *testing.T, m Model) Model { return cfgNoCmd(m, runes("x")) }},
+		{"点删除远程", func(t *testing.T, m Model) Model { return cfgClickText(t, m, m.h-2, "✕ 删除远程") }},
+	}
+	for _, a := range acts {
+		t.Run(a.name, func(t *testing.T) {
+			m, dir := prepare(t)
+			m = a.do(t, m)
+			v := cfgView(m)
+			if !strings.Contains(cfgLast(m), "ℹ 还在读取配置，稍后再改") || strings.Contains(v, "保存地址") || strings.Contains(v, "再按一次") {
+				t.Fatalf("读取中应只提示还在读取：\n%s", v)
+			}
+			if cfgRemotes(t, dir) != "origin" {
+				t.Fatalf("远程不应变化：%q", cfgRemotes(t, dir))
+			}
+		})
+	}
+}
+
+func TestConfigRemoteDoneReloadFailedLongErrorTruncated(t *testing.T) {
+	breakNow, _ := cfgBreakReadsWith(t, "fatal: bad config "+strings.Repeat("x", 200))
+	m, _ := newCfgTwoRemotes(t)
+	m = send(m, tea.WindowSizeMsg{Width: 80, Height: 30})
+	m = key(m, runes("x"))
+	nm, c := m.Update(runes("x"))
+	m = nm.(Model)
+	breakNow()
+	m = drain(m, c)
+	last := strings.TrimRight(cfgLast(m), " ")
+	const prefix = "✗ 已删除远程 upstream，但重新读取失败："
+	if w := ansi.StringWidth(last); w > 80 || !strings.HasSuffix(last, "…") || !strings.HasPrefix(strings.TrimSpace(last), prefix) {
+		t.Fatalf("最后一行应不超过 80 列、以…结尾、开头完整（宽 %d）：%q", w, last)
 	}
 }
