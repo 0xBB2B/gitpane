@@ -2139,10 +2139,10 @@ func TestConfigAddRemoteBlockedAfterLoadFailed(t *testing.T) {
 
 func TestConfigThemeDoesNotChangeLayout(t *testing.T) {
 	defer lipgloss.SetHasDarkBackground(lipgloss.HasDarkBackground())
+	base, _ := newCfgRemoteRepo(t, "origin=https://h/o.git")
 	screens := func(t *testing.T, dark bool) []string {
 		lipgloss.SetHasDarkBackground(dark)
-		m, _ := newCfgRemoteRepo(t, "origin=https://h/o.git")
-		m = cfgOpen(t, m)
+		m := cfgOpen(t, base)
 		list := cfgView(m)
 		m = key(m, enter())
 		return []string{list, cfgView(m)}
