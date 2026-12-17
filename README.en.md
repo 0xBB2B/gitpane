@@ -249,12 +249,20 @@ Releases are automated with GitHub Actions and [GoReleaser](https://goreleaser.c
 builds six binaries (macOS / Linux / Windows × amd64 / arm64), creates the GitHub Release,
 and commits the Homebrew cask to `Casks/` and the Scoop manifest to `bucket/` on `main`.
 
-This repository doubles as the Homebrew tap and the Scoop bucket, so there's no extra repository and no extra token.
+This repository doubles as the Homebrew tap and the Scoop bucket, so there's no extra repository to create; the cask and the manifest are pushed to `main` by the release App. The release App is a GitHub App you create yourself, installed only on this repository with only repository contents read/write permission, and it is the only bypass actor of the `main` ruleset.
+
+### Setting up the release App (one time)
+
+1. Create a new App on GitHub: grant only Repository permissions → Contents: Read and write, no webhook (untick Active), and allow it to be installed only on your own account.
+2. Install the App on this repository only.
+3. Generate a private key and store it as the repository secret `APP_PRIVATE_KEY` (for example `gh secret set APP_PRIVATE_KEY < private-key-file`), then delete the local private key file.
+4. Store the App's Client ID as the repository variable `APP_CLIENT_ID` (for example `gh variable set APP_CLIENT_ID --body <Client ID>`).
+5. Add the App to the bypass list of the "main 合并前必须通过 CI" ruleset as an exempt actor (Settings → Rules → Rulesets → Bypass list, bypass mode Exempt).
 
 ### Notes
 
-- After each release a bot pushes a `chore: …` commit to `main`; `git pull` before your next push.
-- If `main` is branch-protected, allow GitHub Actions to push, otherwise the cask / manifest update fails.
+- After each release the release App pushes two `chore: …` commits to `main` (one for the Homebrew cask, one for the Scoop manifest); `git pull` before your next push.
+- `main` has a ruleset that requires CI to pass, and the only bypass actor is the release App. If the release App is not set up, the release fails before tests and builds, and no Release is created.
 - `Casks/` and `bucket/` are generated — don't edit them by hand.
 
 ### Cutting a release

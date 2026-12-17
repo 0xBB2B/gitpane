@@ -249,12 +249,20 @@ go run . ~/some/repo # ローカルで実行
 macOS / Linux / Windows × amd64 / arm64 の 6 種類をビルドして GitHub Release を作成し、
 Homebrew cask をこのリポジトリの `Casks/` に、Scoop マニフェストを `bucket/` に書き込んで `main` にコミットします。
 
-このリポジトリ自体が Homebrew tap と Scoop bucket を兼ねているので、別のリポジトリも追加のトークンも不要です。
+このリポジトリ自体が Homebrew tap と Scoop bucket を兼ねているので、別のリポジトリは不要です。cask とマニフェストは「リリース App」が `main` に push します。リリース App は自分で作成する GitHub App で、このリポジトリだけにインストールし、リポジトリ内容の読み書き権限だけを持ち、`main` のルールセットで唯一の除外対象になります。
+
+### リリース App の設定（初回のみ）
+
+1. GitHub で新しい App を作成します。権限は Repository permissions → Contents: Read and write だけ、webhook は不要（Active のチェックを外す）、インストールできるのは自分のアカウントだけにします。
+2. App をこのリポジトリだけにインストールします。
+3. 秘密鍵を生成し、リポジトリ secret `APP_PRIVATE_KEY` として保存します（`gh secret set APP_PRIVATE_KEY < 秘密鍵ファイル` が使えます）。保存したらローカルの秘密鍵ファイルは削除します。
+4. App の Client ID をリポジトリ変数 `APP_CLIENT_ID` として保存します（`gh variable set APP_CLIENT_ID --body <Client ID>` が使えます）。
+5. App を `main` のルールセット「main 合并前必须通过 CI」の除外対象に追加します（Settings → Rules → Rulesets → Bypass list、方式は Exempt）。
 
 ### 注意点
 
-- リリースのたびにボットが `chore: …` コミットを `main` に push します。次に push する前に `git pull` してください。
-- `main` にブランチ保護を設定している場合は、GitHub Actions からの push を許可してください。許可しないと cask / マニフェストの更新に失敗します。
+- リリースのたびにリリース App が `chore: …` コミットを 2 つ（Homebrew cask と Scoop マニフェストに 1 つずつ）`main` に push します。次に push する前に `git pull` してください。
+- `main` には CI の通過を必須とするルールセットがあり、除外対象はリリース App だけです。リリース App を設定していないと、リリースはテストとビルドの前に失敗し、Release は作成されません。
 - `Casks/` と `bucket/` は自動生成されるので、手で編集しないでください。
 
 ### リリース手順

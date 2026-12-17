@@ -249,12 +249,20 @@ go run . ~/some/repo # 本地跑起来
 编译 macOS / Linux / Windows × amd64 / arm64 六个版本，创建 GitHub Release，
 并把 Homebrew cask 写进本仓库的 `Casks/`、Scoop 清单写进 `bucket/`，提交到 `main`。
 
-本仓库同时就是 Homebrew tap 和 Scoop bucket，不需要另建仓库，也不需要额外的 token。
+本仓库同时就是 Homebrew tap 和 Scoop bucket，不需要另建仓库；cask 和清单由发版 App 推到 `main`。发版 App 是你自建的 GitHub App，只装在本仓库、只有仓库内容读写权限，是 `main` 规则集唯一的豁免对象。
+
+### 配置发版 App（只需一次）
+
+1. 在 GitHub 新建 App：权限只给 Repository permissions → Contents: Read and write，不需要 webhook（取消勾选 Active），只允许装在自己的账号。
+2. 把 App 只装到本仓库。
+3. 生成私钥，存成仓库 secret `APP_PRIVATE_KEY`（可用 `gh secret set APP_PRIVATE_KEY < 私钥文件`），存好后删掉本地私钥文件。
+4. 把 App 的 Client ID 存成仓库变量 `APP_CLIENT_ID`（可用 `gh variable set APP_CLIENT_ID --body <Client ID>`）。
+5. 把 App 加为 `main` 规则集「main 合并前必须通过 CI」的豁免对象（Settings → Rules → Rulesets → Bypass list，方式选 Exempt）。
 
 ### 注意
 
-- 每次发版后机器人会往 `main` 推一个 `chore: …` 提交，本地下次推送前先 `git pull`。
-- 如果给 `main` 开了分支保护，需要允许 GitHub Actions 推送，否则 cask / 清单更新会失败。
+- 每次发版后发版 App 会往 `main` 推两个 `chore: …` 提交（Homebrew cask 和 Scoop 清单各一个），本地下次推送前先 `git pull`。
+- `main` 有必过 CI 的规则集，豁免对象只有发版 App；没配好发版 App 时，发版会在测试和编译之前失败，不会建出 Release。
 - `Casks/` 和 `bucket/` 是生成的，不要手改。
 
 ### 每次发版
