@@ -13,3 +13,101 @@
   - 现有手段为什么不够：workflow 自带的 GITHUB_TOKEN 是 GitHub Actions 机器人的身份，个人仓库不能把它设为规则集豁免（API 返回 422）
   - 替代方案为什么不选：自己写脚本签名，签名和令牌作废都要自己实现和测试，容易出错
   - 版本策略：最新稳定大版本，写 `@v3`（官方仓库最新是 v3.4.0，2026-11-18 发布），和项目里其他 Action 写大版本号的做法一致
+
+## 数据结构
+> /exec 收尾时从 plan「成品定义」搬入；/revise 改动时同步更新。
+
+### [配置] .github/workflows/release.yml — 用户采纳 AI 建议
+```yaml
+# .github/workflows/release.yml 整份替换为：
+# 推送 v* 标签（如 v0.1.0）时：换出发版 App 的令牌 → 跑测试 → GoReleaser 编译 6 个平台、建 GitHub Release、
+# 用发版 App 的身份把 Homebrew cask（Casks/）和 Scoop 清单（bucket/）提交回本仓库的 main 分支。
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write # 用自带的 token 创建 Release、上传产物
+
+jobs:
+  goreleaser:
+    runs-on: ubuntu-latest
+    steps:
+      # main 的规则集要求 CI 通过才能更新，只豁免发版 App；自带的 token 推不进 main。
+      # 放在最前面：换不出令牌就在测试和编译之前失败，不会先建出 Release。
+      - name: 换出发版 App 的令牌
+        id: release-app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # changelog 需要完整历史
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Test
+        run: go test ./...
+
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_APP_TOKEN: ${{ steps.release-app.outputs.token }}
+```
+
+### [配置] .goreleaser.yaml 的 homebrew_casks、scoops — 用户采纳 AI 建议
+```yaml
+# .goreleaser.yaml 第 59-60 行的注释替换为：
+# Homebrew cask 和 Scoop 清单都写回本仓库（Casks/、bucket/ 目录），不需要单独的 tap / bucket 仓库。
+# main 有必过 CI 的规则集，只豁免发版 App，所以这两处用发版 App 的令牌（release.yml 换出的 RELEASE_APP_TOKEN）推送，
+# 提交的作者和提交者由 GitHub 填成发版 App 的机器人并签名（use_github_app_token）。
+
+# homebrew_casks[0] 与 scoops[0] 的 repository / commit_author 两段都替换为（其余字段不动）：
+    repository:
+      owner: "0xBB2B"
+      name: gitpane
+      branch: main
+      token: "{{ .Env.RELEASE_APP_TOKEN }}"
+    commit_author:
+      use_github_app_token: true
+```
+
+### [配置] GitHub 规则集「main 合并前必须通过 CI」（id 29796087） — 用户采纳 AI 建议
+```json
+// PUT repos/0xBB2B/gitpane/rulesets/29796087 的请求体
+// 发版 App：0xBB Release，App ID 6267373
+{
+  "name": "main 合并前必须通过 CI",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+  "bypass_actors": [
+    {"actor_id": 6267373, "actor_type": "Integration", "bypass_mode": "exempt"}
+  ],
+  "rules": [{
+    "type": "required_status_checks",
+    "parameters": {
+      "strict_required_status_checks_policy": false,
+      "do_not_enforce_on_create": false,
+      "required_status_checks": [
+        {"context": "test (ubuntu-latest)"},
+        {"context": "test (windows-latest)"},
+        {"context": "test (macos-latest)"},
+        {"context": "goreleaser-check"}
+      ]
+    }
+  }]
+}
+```
