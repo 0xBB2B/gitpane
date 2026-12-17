@@ -679,9 +679,18 @@ func (m Model) cfgTitleLine(key string) string {
 	return rightAlign(m.w, nil, left, right)
 }
 
+// cfgLabelW 是这一屏实际画出的层名里最宽的那个。
+func (m Model) cfgLabelW() int {
+	w := lipgloss.Width(i18n.T("全局"))
+	if m.cfg.inRepo {
+		w = max(w, lipgloss.Width(i18n.T("仓库级")))
+	}
+	return w
+}
+
 func (m Model) cfgIdentityLine(r cfgRow, sel bool) string {
 	if m.cfg.loadErr != "" {
-		labelW := max(lipgloss.Width(i18n.T("仓库级")), lipgloss.Width(i18n.T("全局")))
+		labelW := m.cfgLabelW()
 		pad := strings.Repeat(" ", labelW-lipgloss.Width(cfgLayer(r.scope)))
 		var bg lipgloss.TerminalColor
 		if sel {
@@ -722,7 +731,7 @@ func (m Model) cfgIdentityLine(r cfgRow, sel bool) string {
 	case id.Source == gitx.SourceOther && val != "":
 		right = []seg{sg(i18n.T("已被其他配置覆盖")+" ", fg(cFaint))}
 	}
-	labelW := max(lipgloss.Width(i18n.T("仓库级")), lipgloss.Width(i18n.T("全局")))
+	labelW := m.cfgLabelW()
 	left := []seg{sg(dot, fg(cGreen)), sg("  "+cfgLayer(r.scope)+strings.Repeat(" ", labelW-lipgloss.Width(cfgLayer(r.scope))), fg(cMuted)), sg("  ", lipgloss.NewStyle()), value}
 	return rightAlign(m.w, bg, left, right)
 }
@@ -758,7 +767,8 @@ func (m Model) viewConfig() string {
 		pad = max(pad, lipgloss.Width(r.Name)+2)
 	}
 	for i := c.offset; i < c.offset+m.cfgListH() && i < len(c.rows); i++ {
-		r, sel := c.rows[i], i == c.cursor
+		r := c.rows[i]
+		sel := i == c.cursor && !(c.editing && (c.remoteOp == cfgOpAddName || c.remoteOp == cfgOpAddURL))
 		switch r.kind {
 		case cfgTitle:
 			lines = append(lines, m.cfgTitleLine(r.key))

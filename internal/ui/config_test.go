@@ -14,6 +14,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 
 	"github.com/0xBB2B/gitpane/internal/i18n"
 )
@@ -2204,4 +2205,155 @@ func TestConfigRemoteDoneReloadFailedLongErrorTruncated(t *testing.T) {
 	if w := ansi.StringWidth(last); w > 80 || !strings.HasSuffix(last, "…") || !strings.HasPrefix(strings.TrimSpace(last), prefix) {
 		t.Fatalf("最后一行应不超过 80 列、以…结尾、开头完整（宽 %d）：%q", w, last)
 	}
+}
+
+func TestConfigListHintAndFooterFitEightyColumns(t *testing.T) {
+	tests := []struct {
+		name string
+		lang i18n.Lang
+		line int
+		want string
+	}{
+		{"英文操作提示", i18n.En, 1, "↑↓ or click to select · Enter to edit · a add / x delete remote · Esc back"},
+		{"日文操作提示", i18n.Ja, 1, "↑↓ かクリックで選択 · Enter で編集 · a リモート追加 / x 削除 · Esc 戻る"},
+		{"英文最后一行说明", i18n.En, -1, "Local overrides global · save an empty value = delete this layer's setting"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, _ := newCfgRepo(t)
+			m = cfgOpen(t, m)
+			m = send(m, tea.WindowSizeMsg{Width: 80, Height: 30})
+			i18n.Set(tt.lang)
+			t.Cleanup(func() { i18n.Set(i18n.ZhCN) })
+			i := tt.line
+			if i < 0 {
+				i = m.h - 1
+			}
+			if got := strings.TrimSpace(cfgLine(t, m, i)); got != tt.want {
+				t.Fatalf("80 列下应完整显示：\n got %q\nwant %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// cfgSelectedRows 返回铺了选中底色的列表行下标，并且在 bold 里记下哪些行有加粗的格子。
+func cfgSelectedRows(t *testing.T, m Model) (selected []int, bold map[int]bool) {
+	t.Helper()
+	wantBg := strings.SplitN(perChar(lipgloss.NewStyle().Background(cSel).Render("x"))[0], "=", 2)[1]
+	has := func(style, p string) bool {
+		for _, g := range strings.Split(style, ",") {
+			if g == p {
+				return true
+			}
+		}
+		return false
+	}
+	bold = map[int]bool{}
+	for i, line := range strings.Split(m.View(), "\n") {
+		if i < 2 || i >= m.h-2 {
+			continue
+		}
+		cells := perChar(line)
+		if len(cells) == 0 {
+			continue
+		}
+		all := true
+		for _, c := range cells {
+			st := strings.SplitN(c, "=", 2)[1]
+			if has(st, "1") {
+				bold[i] = true
+			}
+			for _, w := range strings.Split(wantBg, ",") {
+				if !has(st, w) {
+					all = false
+				}
+			}
+		}
+		if all {
+			selected = append(selected, i)
+		}
+	}
+	return selected, bold
+}
+
+func TestConfigSelectionBackgroundWhileInput(t *testing.T) {
+	defer lipgloss.SetColorProfile(lipgloss.ColorProfile())
+	defer lipgloss.SetHasDarkBackground(lipgloss.HasDarkBackground())
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	lipgloss.SetHasDarkBackground(true)
+
+	t.Run("新增远程时没有选中底色", func(t *testing.T) {
+		m, _ := newCfgRepo(t)
+		m = cfgOpen(t, m)
+		before, _ := cfgSelectedRows(t, m)
+		if len(before) != 1 {
+			t.Fatalf("测试前提：列表状态应恰有一行选中底色：%v", before)
+		}
+		m = key(m, runes("a"))
+		if sel, _ := cfgSelectedRows(t, m); len(sel) != 0 {
+			t.Fatalf("新增第 1 步不应有选中底色的行：%v", sel)
+		}
+		if _, bold := cfgSelectedRows(t, m); bold[before[0]] {
+			t.Fatal("新增第 1 步原光标行不应加粗")
+		}
+		m = key(m, enter())
+		if sel, _ := cfgSelectedRows(t, m); len(sel) != 0 {
+			t.Fatalf("新增第 2 步不应有选中底色的行：%v", sel)
+		}
+		m = cfgEsc(m)
+		if sel, _ := cfgSelectedRows(t, m); len(sel) != 1 || sel[0] != before[0] {
+			t.Fatalf("取消后选中底色应回到原来那一行 %v：%v", before, sel)
+		}
+	})
+	t.Run("改用户名时仍有选中底色", func(t *testing.T) {
+		m, _ := newCfgRepo(t)
+		m = key(cfgOpen(t, m), enter())
+		if sel, _ := cfgSelectedRows(t, m); len(sel) != 1 {
+			t.Fatalf("应有一行选中底色：%v", sel)
+		}
+	})
+	t.Run("改远程地址时仍有选中底色", func(t *testing.T) {
+		m, _ := newCfgRemoteRepo(t, "origin=https://h/o.git")
+		m = key(cfgDown(cfgOpen(t, m), 4), enter())
+		if sel, _ := cfgSelectedRows(t, m); len(sel) != 1 {
+			t.Fatalf("应有一行选中底色：%v", sel)
+		}
+	})
+}
+
+func TestConfigValueColumnFollowsDrawnLayers(t *testing.T) {
+	valueCol := func(t *testing.T, m Model, layer, val string) int {
+		t.Helper()
+		for _, line := range cfgLines(m) {
+			if strings.Contains(line, layer) && strings.Contains(line, val) {
+				return ansi.StringWidth(line[:strings.Index(line, val)])
+			}
+		}
+		t.Fatalf("没有同时含 %q 和 %q 的行：\n%s", layer, val, cfgView(m))
+		return 0
+	}
+	for _, lang := range []i18n.Lang{i18n.ZhCN, i18n.ZhTW, i18n.Ko} {
+		t.Run("不在仓库/"+string(lang), func(t *testing.T) {
+			m, _ := newCfgNoRepo(t)
+			cfgGit(t, m.dir, "config", "--global", "user.name", "Gina")
+			m = cfgOpen(t, m)
+			i18n.Set(lang)
+			t.Cleanup(func() { i18n.Set(i18n.ZhCN) })
+			label := i18n.T("全局")
+			want := 3 + 2 + ansi.StringWidth(label) + 2
+			if got := valueCol(t, m, label, "Gina"); got != want {
+				t.Fatalf("值应隔 2 列直接接在「%s」后（第 %d 列起），实际 %d", label, want, got)
+			}
+		})
+	}
+	t.Run("在仓库里两层值对齐", func(t *testing.T) {
+		m, dir := newCfgRepo(t)
+		cfgGit(t, dir, "config", "--local", "user.name", "Lena")
+		cfgGit(t, dir, "config", "--global", "user.name", "Gina")
+		m = cfgOpen(t, m)
+		loc, glo := valueCol(t, m, "仓库级", "Lena"), valueCol(t, m, "全局", "Gina")
+		if loc != glo {
+			t.Fatalf("两层的值应对齐：%d / %d", loc, glo)
+		}
+	})
 }
