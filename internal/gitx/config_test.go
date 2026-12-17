@@ -17,6 +17,11 @@ func isolateGitConfig(t *testing.T) string {
 	t.Setenv("GIT_CONFIG_GLOBAL", global)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_COUNT", "")
+	// 全局配置被清空后，Linux/Windows 上产品代码执行的 git（如 tag -a）凑不出提交者身份
+	t.Setenv("GIT_AUTHOR_NAME", "t")
+	t.Setenv("GIT_AUTHOR_EMAIL", "t@t")
+	t.Setenv("GIT_COMMITTER_NAME", "t")
+	t.Setenv("GIT_COMMITTER_EMAIL", "t@t")
 	return global
 }
 
